@@ -3,3 +3,8 @@ numpy==2.2.6
 pandas==2.2.3
 requests==2.32.3
 openpyxl==3.1.5
+safetensors==0.6.2
+packaging==25.0   # needed by safetensors.torch, not installed with safetensors
+# PyTorch without GPU libraries (CPU wheel), used by check.py to load the train / eval files.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.8.0+cpu

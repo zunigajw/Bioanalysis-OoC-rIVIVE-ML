@@ -92,3 +92,37 @@ jobs:
           path: |
             output/*.db
             output/*.xlsx
+
+  tensors:
+    name: "7. Train / eval tensors: scaffold groups, 5 folds, every ADME parameter on one unit, fu from PPB (tensors.py)"
+    needs: database
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
+      - uses: actions/download-artifact@v8
+        with: {name: database-and-spreadsheets, path: output}
+      - run: podman load -q -i image.tar && $RUN tensors
+      - uses: actions/upload-artifact@v7
+        with:
+          name: train-eval-tensors
+          path: |
+            output/*.safetensors
+            output/tensors.xlsx
+
+  check:
+    name: "8. Checks + negative controls: no shared compound or group, folds, fractions 0-1, same bytes on rebuild, DataLoader (check.py)"
+    needs: tensors
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
+      - uses: actions/download-artifact@v8
+        with: {name: database-and-spreadsheets, path: output}
+      - uses: actions/download-artifact@v8
+        with: {name: train-eval-tensors, path: output}
+      - run: podman load -q -i image.tar && $RUN check
+      - uses: actions/upload-artifact@v7
+        with: {name: checks, path: output/check.xlsx}

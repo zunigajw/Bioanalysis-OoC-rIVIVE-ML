@@ -1,14 +1,19 @@
 # GenDB: builds output/ooc_drug_ml.db plus one spreadsheet per database in output/.
 # Called by the justfile inside the Podman container (make -f GenDB). The stages can also be run
 # one at a time (make -f GenDB schema, rdkit, chembl, ice, database), which GitHub does to draw the flow.
+# From the database it then builds the model inputs output/train.safetensors and output/eval.safetensors
+# (make -f GenDB tensors) and checks them (make -f GenDB check, run by `just check`).
 PYTHON ?= python
 OUT    := output
 DB     := $(OUT)/ooc_drug_ml.db
 TMP    := $(OUT)/building.db
 STAGES := schema rdkit chembl ice database
+TENSORS := $(OUT)/train.safetensors $(OUT)/eval.safetensors
 
 .PHONY: all clean $(STAGES)
+.PHONY: tensors check
 all: $(DB)
+all: $(TENSORS)
 
 # Starts from an empty database every time and replaces the old one only if every stage succeeds,
 # so running it again gives the same database. Downloads are cached in output/cache.
@@ -31,6 +36,20 @@ ice:
 
 database:
 	mv $(TMP) $(DB)
+
+# Train and eval tensors from the database, rebuilt only when the database or tensors.py changes:
+# compounds grouped by scaffold, whole groups to train or eval, train groups in cross-validation folds,
+# every ADME parameter on one unit per column, protein binding as fraction unbound. Also output/tensors.xlsx.
+$(TENSORS) &: $(DB) Source_Code/tensors.py
+	$(PYTHON) Source_Code/tensors.py $(DB)
+
+tensors:
+	$(PYTHON) Source_Code/tensors.py $(DB)
+
+# Checks with a negative control each: no compound or scaffold group in both sets, folds, fractions 0-1,
+# train-only fill values, byte-identical rebuild, TensorDataset + DataLoader. Writes output/check.xlsx.
+check: $(TENSORS)
+	$(PYTHON) Source_Code/check.py $(DB)
 
 clean:
 	rm -rf $(OUT)
