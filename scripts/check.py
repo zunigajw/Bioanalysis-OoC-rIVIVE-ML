@@ -3,9 +3,9 @@
 Every check runs twice: on the real files, where it must pass, and on a copy broken on purpose (the negative
 control), where it must fail. A check that cannot fail on the broken copy is reported as a failure too.
 
-Input : output/ooc_drug_ml.db, output/train.safetensors, output/eval.safetensors, output/tensors.xlsx
+Input : output/ooc_drug_ml.db, data/inputs/train.safetensors, data/inputs/eval.safetensors, output/tensors.xlsx
 Output: output/check.xlsx
-Usage : python Source_Code/check.py <database.db>
+Usage : python scripts/check.py <database.db>
 """
 import hashlib
 import json
@@ -28,8 +28,9 @@ np.seterr(over="ignore")                                    # same float32 conve
 warnings.filterwarnings("ignore", category=RuntimeWarning)  # median of a descriptor missing in every compound
 db = Path(sys.argv[1])
 out = db.parent
-train, test = load_file(out / "train.safetensors"), load_file(out / "eval.safetensors")
-with safe_open(out / "train.safetensors", "pt") as f:
+INPUTS = Path(__file__).resolve().parent.parent / "data" / "inputs"   # where tensors.py puts the model inputs
+train, test = load_file(INPUTS / "train.safetensors"), load_file(INPUTS / "eval.safetensors")
+with safe_open(INPUTS / "train.safetensors", "pt") as f:
     info = json.loads(f.metadata()["info"])
 features, targets, n_folds = info["features"], info["targets"], info["n_folds"]
 split_sheet = pd.read_excel(out / "tensors.xlsx", sheet_name="Split").set_index("compound_id")
@@ -178,11 +179,11 @@ check("Missing descriptors are filled with medians of the train compounds only",
 FILES = ["train.safetensors", "eval.safetensors"]
 with tempfile.TemporaryDirectory() as tmp:
     shutil.copy(db, Path(tmp) / db.name)
-    subprocess.run([sys.executable, str(Path(__file__).with_name("tensors.py")), str(Path(tmp) / db.name)],
+    subprocess.run([sys.executable, str(Path(__file__).with_name("tensors.py")), str(Path(tmp) / db.name), tmp],
                    check=True, stdout=subprocess.DEVNULL)
     rebuilt = {f: hashlib.sha256((Path(tmp) / f).read_bytes()).hexdigest() for f in FILES}
-original = {f: hashlib.sha256((out / f).read_bytes()).hexdigest() for f in FILES}
-changed = bytearray((out / FILES[0]).read_bytes())
+original = {f: hashlib.sha256((INPUTS / f).read_bytes()).hexdigest() for f in FILES}
+changed = bytearray((INPUTS / FILES[0]).read_bytes())
 changed[-1] ^= 1
 flipped = {**original, FILES[0]: hashlib.sha256(bytes(changed)).hexdigest()}
 

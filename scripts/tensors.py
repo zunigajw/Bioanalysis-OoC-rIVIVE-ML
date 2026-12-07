@@ -16,8 +16,10 @@ or eval, and the train groups are dealt into N_FOLDS cross-validation folds. The
 Missing descriptor values are filled with the median of the TRAIN compounds only (tensor x_median in train).
 
 Input : tables compounds, rdkit_descriptors, morgan_fingerprints, chembl_adme, ice_fraction_unbound, sources
-Output: output/train.safetensors, output/eval.safetensors, and output/tensors.xlsx
-Usage : python Source_Code/tensors.py <database.db>
+Output: data/inputs/train.safetensors, data/inputs/eval.safetensors, and output/tensors.xlsx
+        (the model inputs are the deliverable of the ETL, so they sit in data/inputs; output/ holds what the
+        models and the reports produce afterwards)
+Usage : python scripts/tensors.py <database.db> [folder for the safetensors, default data/inputs]
 """
 import hashlib
 import json
@@ -31,7 +33,7 @@ import pandas as pd
 from rdkit import Chem, RDLogger
 from rdkit.Chem import Descriptors
 from rdkit.Chem.Scaffolds import MurckoScaffold
-from safetensors.numpy import save_file
+from safetensors.numpy import load_file, save_file
 
 RDLogger.DisableLog("rdApp.*")
 SEED = 42
@@ -61,6 +63,10 @@ LEFT_OUT = {("AUC", "ug ml-1"): "a concentration unit, not an AUC unit",
 SYSTEMS = ["in vivo", "in vitro", "unspecified"]
 GROUPS = ["Absorption", "Distribution", "Metabolism", "Excretion"]
 db = Path(sys.argv[1])
+# Where the model inputs go: data/inputs of the project, or a folder given as the second argument. check.py passes
+# a temporary folder so that it can rebuild from a copy of the database and compare the bytes without touching the
+# real files.
+INPUTS = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parent.parent / "data" / "inputs"
 con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
 
 compounds = pd.read_sql("SELECT compound_id, name, canonical_smiles, inchikey FROM compounds "
@@ -118,6 +124,11 @@ HOW = {("PPB", "%"): "fu = 1 - PPB / 100", ("F", "%"): "/ 100", ("Fa", "%"): "/ 
 rows, columns = [], {}
 for r in adme.itertuples(index=False):
     label, unit, value = convert(r)
+    # A fraction must be 0-1 after the conversion. A value outside it (a fraction unbound of 99 reported without a
+    # unit, a % bound above 100) was recorded on a scale the record does not state, so it is left out with the
+    # reason rather than guessed at: the audit rule is instrument-recorded settings, never an inferred unit.
+    if label is not None and unit == "fraction" and not 0 <= value <= 1:
+        label, unit = None, f"fraction outside 0-1 after conversion ({r.parameter} {r.value:g} {r.units or 'no unit'})"
     if label is None:
         rows.append({**r._asdict(), "column": None, "reason": unit, "converted": None})
         continue
@@ -203,8 +214,15 @@ for split in ("train", "eval"):
                "group": compounds.group.to_numpy(np.int64)[keep], "fold": compounds.fold.to_numpy(np.int64)[keep]}
     if split == "train":
         tensors["x_median"] = median
-    save_file(tensors, db.parent / f"{split}.safetensors",
+    INPUTS.mkdir(parents=True, exist_ok=True)
+    # safetensors scrambles arrays that are not C-contiguous, and a frame of several columns comes out of pandas in
+    # Fortran order: every array is made contiguous here and the file is read back.
+    save_file({k: np.ascontiguousarray(v) for k, v in tensors.items()}, INPUTS / f"{split}.safetensors",
               metadata={"info": json.dumps({**info, "split": split}, sort_keys=True)})
+    _back = load_file(INPUTS / f"{split}.safetensors")
+    for _key, _value in tensors.items():
+        if not np.allclose(_back[_key], _value, equal_nan=True):
+            sys.exit(f"{split}.safetensors does not read back as written ({_key}): the array layout was scrambled")
 
 # Spreadsheet: split per compound with every target, the targets and their units, what was left out, settings.
 split_sheet = compounds[["compound_id", "name", "inchikey", "split", "fold", "group", "group_scaffold",
@@ -236,7 +254,7 @@ settings = pd.DataFrame(
      ["Split", f"whole groups; eval up to {EVAL_FRACTION:.0%} of compounds; {N_FOLDS} folds inside train"],
      ["Seed", f"{SEED} (group order = SHA-256 of '<seed>:<scaffold>')"],
      ["Missing descriptors", "filled with the train median (tensor x_median)"],
-     ["Load", "safetensors.torch.load_file('output/train.safetensors')"]], columns=["Item", "Value"])
+     ["Load", "safetensors.torch.load_file('data/inputs/train.safetensors')"]], columns=["Item", "Value"])
 with pd.ExcelWriter(db.parent / "tensors.xlsx") as xl:
     for sheet, df in {"Split": split_sheet, "Targets": pd.DataFrame(summary), "Left out": left_out,
                       "Source": settings}.items():

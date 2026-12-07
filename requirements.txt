@@ -5,6 +5,24 @@ requests==2.32.3
 openpyxl==3.1.5
 safetensors==0.6.2
 packaging==25.0   # needed by safetensors.torch, not installed with safetensors
-# PyTorch without GPU libraries (CPU wheel), used by check.py to load the train / eval files.
+# PyTorch without GPU libraries (CPU wheel): loads the train / eval files, TensorDataset + Subset for the folds.
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.8.0+cpu
+# QSRR model: algorithms, clustering, embeddings, SHAP, figures, report.
+scipy==1.15.3
+scikit-learn==1.7.2
+numba==0.61.2
+llvmlite==0.44.0
+pynndescent==0.5.13
+umap-learn==0.5.9.post2
+# Clustering speed and the strategy designs. fastcluster's linkage_vector does Ward from the observation matrix
+# without ever forming the n x n distance matrix, which is what scipy.linkage must do (57 million distances at
+# 10,691 compounds, and again on every bootstrap subsample); openTSNE is the multi-core t-SNE; networkx supplies
+# the Leiden community detection used by the manifold clustering strategies, and was already present only as a
+# transitive dependency, which is not something to rely on.
+fastcluster==1.3.0
+openTSNE==1.0.4
+networkx==3.7
+shap==0.48.0
+matplotlib==3.10.3
+typst==0.13.7

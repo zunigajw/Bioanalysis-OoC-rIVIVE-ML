@@ -1,128 +1,168 @@
-# Database Curation on GitHub: the same container and GenDB stages that `just` runs, one job per stage,
-# so the run page draws the pipeline flow. The final job attaches the database and spreadsheets.
-name: Database Curation
+# The same container and Makefile stages that `just` runs, one job per stage, so the run page draws the pipeline
+# flow. Downloads (ChEMBL, ICE) are cached between runs, so the databases are searched again only when the compound
+# list changes. The model stages run on the free runner only when started by hand (workflow_dispatch): they take
+# hours; a push builds the database, the model inputs and the checks.
+name: Database, cluster design, QSRR and protein-binding models
 on:
   push:
   workflow_dispatch:
+    inputs:
+      models:
+        description: "Also fit the models, draw every figure and build the report (hours)"
+        type: boolean
+        default: false
 
 env:
-  IMAGE: localhost/database-curation:latest
-  RUN: podman run --rm -v ${{ github.workspace }}:/work -w /work localhost/database-curation:latest make -f GenDB
+  IMAGE: localhost/ooc-drug-ml:latest
+  RUN: podman run --rm -v ${{ github.workspace }}:/work -w /work localhost/ooc-drug-ml:latest make
+  KEY: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}"
 
 jobs:
   container:
-    name: "1. Podman container (justfile + Containerfile)"
+    name: "1. Podman container (Justfile + compose.yml + Containerfile)"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - id: cache
         uses: actions/cache@v6
-        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}"}
+        with: {path: image.tar, key: "${{ env.KEY }}"}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: podman build -t $IMAGE -f Containerfile . && podman save -o image.tar $IMAGE
 
-  schema:
-    name: "2. Empty database tables (Data_Pipeline.sql)"
+  database:
+    name: "2. Database: schema, RDKit, ChEMBL, ICE, chromatography (Data_Pipeline.sql -> ooc_drug_ml.db)"
     needs: container
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
-      - run: podman load -q -i image.tar && $RUN schema
-      - uses: actions/upload-artifact@v7
-        with: {name: stage-schema, path: output/building.db, retention-days: 1}
-
-  rdkit:
-    name: "3. RDKit descriptors + Morgan fingerprints (rdkit_features.py)"
-    needs: schema
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
-      - uses: actions/download-artifact@v8
-        with: {name: stage-schema, path: output}
-      - run: podman load -q -i image.tar && $RUN rdkit
-      - uses: actions/upload-artifact@v7
-        with: {name: stage-rdkit, path: "output/*.*", retention-days: 1}
-
-  chembl:
-    name: "4. ChEMBL targets + human ADME (chembl.py)"
-    needs: rdkit
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
-      - uses: actions/download-artifact@v8
-        with: {name: stage-rdkit, path: output}
-      - run: podman load -q -i image.tar && $RUN chembl
-      - uses: actions/upload-artifact@v7
-        with: {name: stage-chembl, path: "output/*.*", retention-days: 1}
-
-  ice:
-    name: "5. ICE plasma fraction unbound (ice.py)"
-    needs: chembl
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
-      - uses: actions/download-artifact@v8
-        with: {name: stage-chembl, path: output}
-      - run: podman load -q -i image.tar && $RUN ice
-      - uses: actions/upload-artifact@v7
-        with: {name: stage-ice, path: "output/*.*", retention-days: 1}
-
-  database:
-    name: "6. Final database + spreadsheets (ooc_drug_ml.db)"
-    needs: ice
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
-      - uses: actions/download-artifact@v8
-        with: {name: stage-ice, path: output}
+        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+      - uses: actions/cache@v6
+        with: {path: output/cache, key: "downloads-${{ hashFiles('data/compound_list.csv') }}", restore-keys: "downloads-"}
       - run: podman load -q -i image.tar && $RUN database
       - uses: actions/upload-artifact@v7
         with:
-          name: database-and-spreadsheets
+          name: database
           path: |
             output/*.db
             output/*.xlsx
 
-  tensors:
-    name: "7. Train / eval tensors: scaffold groups, 5 folds, every ADME parameter on one unit, fu from PPB (tensors.py)"
+  inputs:
+    name: "3. Model inputs: train / eval tensors, ionization, ChemBERTa, clinical fu (tensors.py, ionization.py, chemberta.py, clinical_fu.py)"
     needs: database
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
+        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
       - uses: actions/download-artifact@v8
-        with: {name: database-and-spreadsheets, path: output}
-      - run: podman load -q -i image.tar && $RUN tensors
+        with: {name: database, path: output}
+      - run: podman load -q -i image.tar && $RUN tensors ionization chemberta clinical_fu
       - uses: actions/upload-artifact@v7
         with:
-          name: train-eval-tensors
+          name: inputs
           path: |
+            data/inputs/*.safetensors
             output/*.safetensors
-            output/tensors.xlsx
+            output/*.xlsx
 
-  check:
-    name: "8. Checks + negative controls: no shared compound or group, folds, fractions 0-1, same bytes on rebuild, DataLoader (check.py)"
-    needs: tensors
+  clusters:
+    name: "4. Cluster design: one design per space, five strategies, Figures/Chemometrics (clusters.py, cluster_designs.py, chemometric_figures.py, correlation_figures.py)"
+    needs: inputs
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
+        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
       - uses: actions/download-artifact@v8
-        with: {name: database-and-spreadsheets, path: output}
+        with: {name: database, path: output}
       - uses: actions/download-artifact@v8
-        with: {name: train-eval-tensors, path: output}
+        with: {name: inputs, path: .}
+      - run: podman load -q -i image.tar && $RUN clusters cluster_designs cluster_figures correlation_figures
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clusters
+          path: |
+            output/clusters.safetensors
+            output/cluster_designs.safetensors
+            output/figures_*.json
+            Figures/Chemometrics
+
+  endpoint_tensors:
+    name: "5. Endpoint tensors: retention and fraction unbound, one file per cluster set (qsrr_tensors.py, fu_tensors.py)"
+    needs: clusters
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+      - uses: actions/download-artifact@v8
+        with: {name: database, path: output}
+      - uses: actions/download-artifact@v8
+        with: {name: inputs, path: .}
+      - uses: actions/download-artifact@v8
+        with: {name: clusters, path: .}
+      - run: podman load -q -i image.tar && $RUN qsrr_tensors fu_tensors
+      - uses: actions/upload-artifact@v7
+        with:
+          name: endpoint-tensors
+          path: |
+            output/qsrr_*.safetensors
+            output/fu_*.safetensors
+            output/qsrr_tensors.xlsx
+            output/fu_tensors.xlsx
+
+  check:
+    name: "6. Checks with negative controls (check.py, qsrr_check.py, fu_check.py)"
+    needs: endpoint_tensors
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+      - uses: actions/download-artifact@v8
+        with: {name: database, path: output}
+      - uses: actions/download-artifact@v8
+        with: {name: inputs, path: .}
+      - uses: actions/download-artifact@v8
+        with: {name: clusters, path: .}
+      - uses: actions/download-artifact@v8
+        with: {name: endpoint-tensors, path: output}
       - run: podman load -q -i image.tar && $RUN check
       - uses: actions/upload-artifact@v7
-        with: {name: checks, path: output/check.xlsx}
+        with:
+          name: checks
+          path: |
+            output/check.xlsx
+            output/qsrr_check.xlsx
+            output/fu_check.xlsx
+
+  models:
+    name: "7. Models, figures, strategies, study figures and the report (qsrr_model.py, fu_model.py, strategy_models.py, study_figures.py, report.typ)"
+    if: github.event_name == 'workflow_dispatch' && inputs.models
+    needs: endpoint_tensors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+      - uses: actions/download-artifact@v8
+        with: {name: database, path: output}
+      - uses: actions/download-artifact@v8
+        with: {name: inputs, path: .}
+      - uses: actions/download-artifact@v8
+        with: {name: clusters, path: .}
+      - uses: actions/download-artifact@v8
+        with: {name: endpoint-tensors, path: output}
+      - run: podman load -q -i image.tar && $RUN
+      - uses: actions/upload-artifact@v7
+        with:
+          name: results-figures-report
+          path: |
+            output/results.json
+            output/fu_results.json
+            output/strategy_models.json
+            output/*_predictions.*
+            output/report.pdf
+            Figures

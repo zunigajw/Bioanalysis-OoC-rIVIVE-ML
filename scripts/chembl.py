@@ -11,7 +11,7 @@ any other format (microsome, cell, cell-free, tissue, protein) = in vitro.
 
 Input : table compounds; ChEMBL web services (replies cached in output/cache/chembl)
 Output: tables chembl_molecules, chembl_mechanisms, chembl_adme, chembl_binding, and output/chembl.xlsx
-Usage : python Source_Code/chembl.py <database.db>
+Usage : python scripts/chembl.py <database.db>
 """
 import hashlib
 import json
@@ -38,6 +38,8 @@ ADME_FIELDS = ("activity_id,assay_chembl_id,assay_description,standard_type,stan
                "standard_upper_value,standard_units,document_chembl_id,activity_properties")
 BINDING_FIELDS = ("activity_id,assay_chembl_id,assay_description,standard_type,standard_relation,standard_value,"
                   "standard_units,pchembl_value,target_chembl_id,target_pref_name,target_organism,document_chembl_id")
+WORKERS = 8   # ChEMBL requests at a time; replies are cached and results kept in compound order, so this sets speed only
+BATCH = 50    # IDs per list request
 db = Path(sys.argv[1])
 CACHE = db.parent / "cache" / "chembl"
 
@@ -83,37 +85,77 @@ def parent(m):
     return (m.get("molecule_hierarchy") or {}).get("parent_chembl_id") or m["molecule_chembl_id"]
 
 
-def match(c):
+def choose(found):
+    """A parent molecule first, then the highest clinical phase, then the oldest ChEMBL ID."""
+    return min(found, key=lambda m: (parent(m) != m["molecule_chembl_id"], -float(m.get("max_phase") or -1),
+                                     int(m["molecule_chembl_id"][6:])))
+
+
+def batched(endpoint, key, field, ids, of=None, **params):
+    """Records of one list query for many IDs, BATCH per request (requests in parallel), as lists per ID; `of` reads
+    a record's ID when the field is nested."""
+    of = of or (lambda x: x.get(field))
+    ids = sorted({i for i in ids if i})
+    chunks = [ids[i:i + BATCH] for i in range(0, len(ids), BATCH)]
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        pages = list(pool.map(lambda chunk: get_all(endpoint, key, **params, **{f"{field}__in": ",".join(chunk)}),
+                              chunks))
+    out = {}
+    for page in pages:
+        for x in page:
+            if of(x):
+                out.setdefault(of(x), []).append(x)
+    return out
+
+
+def match_one(c):
+    """Same skeleton, then name, then synonym: for a compound whose exact InChIKey is not in ChEMBL."""
     searches = [("name", {"pref_name__iexact": c.name}),
                 ("synonym", {"molecule_synonyms__molecule_synonym__iexact": c.name})]
     if c.inchikey:
-        searches = [("inchikey", {"molecule_structures__standard_inchi_key": c.inchikey}),
-                    ("inchikey_connectivity",
+        searches = [("inchikey_connectivity",
                      {"molecule_structures__standard_inchi_key__startswith": c.inchikey[:14]})] + searches
     for method, query in searches:
         found = get_all("molecule", "molecules", only=MOLECULE, **query)
         if found:
-            # prefer a parent molecule, then the highest clinical phase, then the oldest ChEMBL ID
-            m = min(found, key=lambda m: (parent(m) != m["molecule_chembl_id"], -float(m.get("max_phase") or -1),
-                                          int(m["molecule_chembl_id"][6:])))
-            if parent(m) != m["molecule_chembl_id"]:
-                m, method = get_all("molecule", "molecules", only=MOLECULE, molecule_chembl_id=parent(m))[0], \
-                    method + "_parent"
-            return m, method
+            return choose(found), method
     return {}, "not_found"
 
 
-def fetch(c):
-    m, method = match(c)
-    cid = m.get("molecule_chembl_id")
-    if not cid:
-        return c.compound_id, m, method, [], [], []
-    return (c.compound_id, m, method,
-            get_all("mechanism", "mechanisms", molecule_chembl_id=cid),
-            get_all("activity", "activities", molecule_chembl_id=cid, assay_type="A",
-                    standard_type__in=",".join(GROUP), only=ADME_FIELDS),
-            get_all("activity", "activities", molecule_chembl_id=cid, assay_type="B",
-                    pchembl_value__isnull="false", only=BINDING_FIELDS))
+def fetch_all(rows):
+    """(compound_id, molecule, match method, mechanisms, ADME records, binding records) for every compound."""
+    exact = batched("molecule", "molecules", "molecule_structures__standard_inchi_key", [r.inchikey for r in rows],
+                    of=lambda m: (m.get("molecule_structures") or {}).get("standard_inchi_key"),
+                    only=MOLECULE + ",molecule_structures")
+    print(f"    ChEMBL: exact InChIKey for {sum(1 for r in rows if r.inchikey in exact)}/{len(rows)} compounds")
+    rest = [r for r in rows if r.inchikey not in exact]
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        others = dict(zip((r.compound_id for r in rest), pool.map(match_one, rest)))
+    matched = {r.compound_id: ((choose(exact[r.inchikey]), "inchikey") if r.inchikey in exact
+                               else others[r.compound_id]) for r in rows}
+    parents = {m["molecule_chembl_id"]: m for found in batched(
+        "molecule", "molecules", "molecule_chembl_id",
+        [parent(m) for m, _ in matched.values() if m and parent(m) != m["molecule_chembl_id"]],
+        only=MOLECULE).values() for m in found}
+    for cid_, (m, method) in matched.items():
+        if m and parent(m) != m["molecule_chembl_id"] and parent(m) in parents:
+            matched[cid_] = parents[parent(m)], method + "_parent"
+    ids = [m.get("molecule_chembl_id") for m, _ in matched.values()]
+    print(f"    ChEMBL: {sum(1 for i in ids if i)}/{len(rows)} compounds matched; mechanisms, ADME and binding records")
+    mechanisms = batched("mechanism", "mechanisms", "molecule_chembl_id", ids)
+    adme = batched("activity", "activities", "molecule_chembl_id", ids, assay_type="A",
+                   standard_type__in=",".join(GROUP), only=ADME_FIELDS + ",molecule_chembl_id")
+    binding = batched("activity", "activities", "molecule_chembl_id", ids, assay_type="B",
+                      pchembl_value__isnull="false", only=BINDING_FIELDS + ",molecule_chembl_id")
+    out = []
+    for r in rows:
+        m, method = matched[r.compound_id]
+        i = m.get("molecule_chembl_id")
+        m = {k: v for k, v in m.items() if k != "molecule_structures"}
+        out.append((r.compound_id, m, method, sorted(mechanisms.get(i, []), key=lambda x: x["mec_id"]),
+                    sorted(adme.get(i, []), key=lambda x: x["activity_id"]),
+                    sorted(binding.get(i, []), key=lambda x: x["activity_id"])))
+    return out
 
 
 def num(x):
@@ -167,18 +209,16 @@ def details(record, assay):
 con = sqlite3.connect(db)
 compounds = pd.read_sql("SELECT compound_id, name, inchikey FROM compounds ORDER BY compound_id", con)
 status = get("status")
-results = []
-with ThreadPoolExecutor(max_workers=4) as pool:
-    for result in pool.map(fetch, compounds.itertuples(index=False)):
-        results.append(result)
-        if len(results) % 25 == 0:
-            print(f"    ChEMBL: {len(results)}/{len(compounds)} compounds")
+results = fetch_all(list(compounds.itertuples(index=False)))
 
 
 def lookup(endpoint, key, id_field, ids, fields):
     ids = sorted(ids)
-    return {x[id_field]: x for i in range(0, len(ids), 50)
-            for x in get_all(endpoint, key, only=fields, **{f"{id_field}__in": ",".join(ids[i:i + 50])})}
+    chunks = [ids[i:i + 50] for i in range(0, len(ids), 50)]
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        pages = pool.map(lambda chunk: get_all(endpoint, key, only=fields, **{f"{id_field}__in": ",".join(chunk)}),
+                         chunks)
+        return {x[id_field]: x for page in pages for x in page}
 
 
 targets = lookup("target", "targets", "target_chembl_id",
@@ -281,9 +321,28 @@ sheets["Source"] = pd.DataFrame(
                        "else for its assay; blank when not reported"],
      ["Sheet names", "A = Absorption, D = Distribution, M = Metabolism, E = Excretion"],
      ["Binding", "assay type B records that have a pChEMBL value"]], columns=["Item", "Value"])
-with pd.ExcelWriter(db.parent / "chembl.xlsx") as xl:
-    for sheet, df in sheets.items():
-        df.to_excel(xl, sheet_name=sheet, index=False)
+MAX_SHEET_CELLS = 500_000   # a larger table is written as CSV next to the workbook (Excel is slow and caps rows)
+
+
+def write_workbook(path, tables):
+    """Tables into one Excel workbook; a table larger than MAX_SHEET_CELLS goes to '<workbook> - <table>.csv' next to
+    it, listed in the sheet 'Large tables'."""
+    for old in path.parent.glob(f"{path.stem} - *.csv"):
+        old.unlink()
+    large = []
+    with pd.ExcelWriter(path) as xl:
+        for name, df in tables.items():
+            if df.size > MAX_SHEET_CELLS:
+                df.to_csv(path.with_name(f"{path.stem} - {name}.csv"), index=False)
+                large.append({"table": name, "file": f"{path.stem} - {name}.csv", "rows": len(df),
+                              "columns": df.shape[1]})
+            else:
+                df.to_excel(xl, sheet_name=name, index=False)
+        if large:
+            pd.DataFrame(large).to_excel(xl, sheet_name="Large tables", index=False)
+
+
+write_workbook(db.parent / "chembl.xlsx", sheets)
 matched = sum(1 for r in results if r[1])
 split = ", ".join(f"{(adme.system == s).sum()} {s}" for s in SYSTEMS)
 print(f"chembl: {release}, {matched}/{len(results)} compounds matched, human ADME values: {split} -> chembl.xlsx")

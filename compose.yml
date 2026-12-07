@@ -1,0 +1,20 @@
+# One service: the image from the Containerfile, with the project mounted at /work. `just` runs make inside it, so
+# the whole chain is reproducible from a clone with no Python, RDKit or Typst installed on the host.
+#
+#   Justfile -> compose.yml | Containerfile -> Makefile -> ./scripts/*.py -> *.db
+#            -> data/inputs/{train,eval}.safetensors -> output/results.json -> report.typ -> output/report.pdf
+#
+# The whole project folder is mounted rather than copied, so the database, the tensors, the figures and the reports
+# are written back to the host where they can be read. output/cache holds the ChEMBL and ICE downloads and the
+# conformer ensemble; keeping it between runs is what makes a rebuild minutes rather than an hour.
+services:
+  build:
+    build:
+      context: .
+      dockerfile: Containerfile
+    working_dir: /work
+    volumes:
+      - .:/work:z
+    # Nothing is published and nothing is reached over the network except the cached downloads.
+    network_mode: bridge
+    command: ["make"]
