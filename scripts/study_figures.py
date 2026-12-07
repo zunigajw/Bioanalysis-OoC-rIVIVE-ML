@@ -56,7 +56,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt   # noqa: E402
 import numpy as np   # noqa: E402
-from chemometrics import CLUSTER_COLORS, SETS, SET_COLORS, STYLE, darker, shared_folder   # noqa: E402
+from chemometrics import (CLUSTER_COLORS, SETS, SET_COLORS, STYLE, darker,   # noqa: E402
+                          measured_only, shared_folder)
 from matplotlib.gridspec import GridSpec   # noqa: E402
 from matplotlib.lines import Line2D   # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
@@ -117,7 +118,7 @@ design = load_file(OUT / "clusters.safetensors")
 dmeta = meta_of(OUT / "clusters.safetensors")
 q_sets = {s: load_file(OUT / f"qsrr_{s}.safetensors") for s in SETS}
 qmeta = meta_of(OUT / "qsrr_pca.safetensors")
-f_sets = {s: load_file(OUT / f"fu_{s}.safetensors") for s in SETS}
+f_sets = {s: measured_only(load_file(OUT / f"fu_{s}.safetensors")) for s in SETS}
 fmeta = meta_of(OUT / "fu_pca.safetensors")
 q_comp, f_comp = load_file(OUT / "qsrr_compounds.safetensors"), load_file(OUT / "fu_compounds.safetensors")
 q_pred = load_file(OUT / "qsrr_predictions.safetensors")

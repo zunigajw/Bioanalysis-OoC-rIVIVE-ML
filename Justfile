@@ -79,6 +79,11 @@ study:
 transfer:
     @just _run make transfer figure_index
 
+# The censored fraction-unbound records read as bounds: a Tobit fit beside the least-squares fit, on the same
+# clusters and the same selected features. Changes nothing the protein-binding model reports.
+tobit:
+    @just _run make tobit figure_index
+
 # Reruns the retention models, figures and report (after changing settings in scripts/qsrr_model.py).
 model:
     @just _run make model figures report figure_index

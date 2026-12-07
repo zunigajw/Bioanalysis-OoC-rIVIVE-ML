@@ -4,7 +4,8 @@
 #            -> data/inputs/{train,eval}.safetensors -> output/results.json -> report_*.typ -> output/report_*.pdf
 #
 # Called by the Justfile inside the Podman container (make). The stages can also be run one at a time
-# (make schema, rdkit, chembl, ice, chromatography, database), which GitHub does to draw the flow.
+# (make schema, rdkit, chembl, ice, chromatography, replace), which GitHub does to draw the flow; `make database`
+# runs the whole chain, which is what `just data` and the CI job ask for.
 # Each step is rebuilt only when its inputs change: editing qsrr_model.py reruns the models and the report only,
 # and changing the training data reruns the analysis and redraws every figure.
 PYTHON ?= python
@@ -12,7 +13,7 @@ OUT    := output
 INPUTS := data/inputs
 DB     := $(OUT)/ooc_drug_ml.db
 TMP    := $(OUT)/building.db
-STAGES := schema rdkit chembl ice chromatography database
+STAGES := schema rdkit chembl ice chromatography replace
 TENSORS := $(INPUTS)/train.safetensors $(INPUTS)/eval.safetensors
 # Structure-derived inputs the cluster design reads. Both are unsupervised and read no endpoint, so they sit
 # between the database and the design: ionization gives the charge, logD and group counts that RDKit cannot, and
@@ -47,6 +48,9 @@ FU_FIGURES := $(OUT)/figures_protein_binding.json
 # the transferred ones and scored on the same held-out rows. It reads both endpoints' results and writes into the
 # retention figures, so it runs after both model stages and after qsrr_figures.py, which clears that folder.
 TRANSFER := $(OUT)/transfer.json
+# The censored fraction-unbound records read as bounds (a Tobit fit beside the least-squares fit). It writes into
+# the protein-binding figures, so it follows fu_figures.py, which clears that folder.
+TOBIT := $(OUT)/tobit.json
 # The raw inputs sit flat in data/ (names with spaces: make reads them with each space escaped); data/inputs holds
 # the tensors the ETL delivers. The working spreadsheet is built from the raw inputs and the clinical workbook feeds
 # clinical_fu.py, so neither is a database input. (RAW, not INPUTS: INPUTS is data/inputs above, which clean removes.)
@@ -54,18 +58,19 @@ WORKING := data/QSRR\ Working\ Spreadsheet.xlsx
 RAW     := $(shell find data -maxdepth 1 -type f ! -name '~$$*' ! -name 'QSRR Working Spreadsheet.xlsx' ! -name 'manchester_clinical_fu.xlsx' | LC_ALL=C sort | sed 's/ /\\ /g')
 DB_CODE := $(addprefix scripts/,rdkit_features.py chembl.py ice.py chromatography.py)
 
-.PHONY: all clean clean_all $(STAGES)
+.PHONY: all clean clean_all database $(STAGES)
 .PHONY: tensors clusters cluster_figures correlation_figures figure_index
 .PHONY: qsrr_tensors model figures report check working_spreadsheet
 .PHONY: fu_tensors fu_model fu_figures
-.PHONY: ionization chemberta clinical_fu cluster_designs strategy_models study_figures transfer written_report
+.PHONY: ionization chemberta clinical_fu cluster_designs strategy_models study_figures transfer tobit written_report
 all: $(DB) $(TENSORS) $(IONIZATION) $(CHEMBERTA) $(CLUSTERS) $(DESIGNS) $(CLINICAL) $(CLUSTER_FIGURES) \
      $(CORRELATION_FIGURES) \
-     $(QSRR) $(RESULTS) $(FIGURES) $(FU) $(FU_RESULTS) $(FU_FIGURES) $(STRATEGY) $(TRANSFER) \
+     $(QSRR) $(RESULTS) $(FIGURES) $(FU) $(FU_RESULTS) $(FU_FIGURES) $(STRATEGY) $(TRANSFER) $(TOBIT) \
      $(STUDY_FIGURES) $(REPORT) figure_index
 
 # The one index of every figure, written last from the endpoint registry and what is on disk: Figures/00 Index.txt.
-figure_index: $(CLUSTER_FIGURES) $(CORRELATION_FIGURES) $(FIGURES) $(FU_FIGURES) $(STUDY_FIGURES) $(TRANSFER)
+figure_index: $(CLUSTER_FIGURES) $(CORRELATION_FIGURES) $(FIGURES) $(FU_FIGURES) $(STUDY_FIGURES) $(TRANSFER) \
+              $(TOBIT)
 	$(PYTHON) scripts/figure_index.py
 
 # The study figures: the whole project read at once (both endpoints, the strategies, the design), drawn last.
@@ -81,6 +86,13 @@ $(TRANSFER): $(RESULTS) $(FU_RESULTS) $(FIGURES) $(FU_FIGURES) scripts/transfer.
 
 transfer:
 	$(PYTHON) scripts/transfer.py $(DB)
+
+# The censored records fitted as bounds, read from the saved cluster models: fu_results.json is not changed.
+$(TOBIT): $(FU_RESULTS) $(FU_FIGURES) scripts/tobit.py scripts/plots.py
+	$(PYTHON) scripts/tobit.py $(DB)
+
+tobit:
+	$(PYTHON) scripts/tobit.py $(DB)
 
 # QSRR working spreadsheet: every analyte in Peaks.xlsx and every compound of the full analyte list linked to a
 # compound and its structure. New compounds are added to compound_list.csv. Only names not yet in the spreadsheet are
@@ -114,8 +126,13 @@ ice:
 chromatography:
 	$(PYTHON) scripts/chromatography.py $(TMP)
 
-database:
+# The last stage: the database just built replaces the one in place, so a failed run leaves the old one untouched.
+replace:
 	mv $(TMP) $(DB)
+
+# The whole chain by name, for anyone (or any CI job) asking for the database rather than for a file path.
+database:
+	$(MAKE) $(STAGES)
 
 # Train and eval tensors from the database, rebuilt only when the database or tensors.py changes:
 # compounds grouped by scaffold, whole groups to train or eval, train groups in cross-validation folds,
@@ -217,7 +234,7 @@ figures:
 # positive controls, read from the results files; Typst writes one PDF per part. It carries no interpretation.
 # The two study figures open both model parts. report_common.typ holds what the three share.
 $(OUT)/report_%.pdf: report_%.typ report_common.typ $(RESULTS) $(FIGURES) $(FU_RESULTS) $(FU_FIGURES) \
-                     $(STUDY_FIGURES) $(STRATEGY) $(CLUSTER_FIGURES) $(CORRELATION_FIGURES) $(TRANSFER)
+                     $(STUDY_FIGURES) $(STRATEGY) $(CLUSTER_FIGURES) $(CORRELATION_FIGURES) $(TRANSFER) $(TOBIT)
 	$(PYTHON) -c "import typst; typst.compile('report_$*.typ', output='$@')"
 
 report:

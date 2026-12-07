@@ -583,6 +583,21 @@ def shared_folder(key):
     """Where a shared section's figures live, relative to the project folder."""
     return f"{FIGURES}/{SHARED}/{SHARED_FOLDERS[key]}"
 
+
+def measured_only(tensor):
+    """A fraction-unbound tensor with its censored rows set aside, which is what every least-squares fit needs.
+
+    fu_tensors.py keeps the records the assay could not resolve, marked in `censor` (-1 the fraction unbound is at
+    or below y, 0 measured, +1 at or above). Least squares reads y as a measurement, so a bound read that way is a
+    number nobody observed. Every stage that fits or draws those fits loads the tensor through here, so the rows
+    the model saw and the rows a figure draws are the same rows. scripts/tobit.py is the one stage that reads the
+    bounds, and it loads the file whole. A tensor from before censoring was carried has no column and is returned
+    unchanged."""
+    if "censor" not in tensor:
+        return tensor
+    keep = tensor["censor"] == 0
+    return {k: v[keep] for k, v in tensor.items()}
+
 # ---- colors -------------------------------------------------------------------------------------------------------
 ALGORITHM_COLORS = {"MLR": "#0072B2", "PLSR": "#E69F00", "SVR": "#009E73", "RF": "#CC79A7",
                     "GBM": "#56B4E9", "Symbolic Regression": "#D55E00", "Window": "#5D4037"}

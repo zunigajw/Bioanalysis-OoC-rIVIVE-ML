@@ -12,6 +12,14 @@ on:
         type: boolean
         default: false
 
+# One run of this workflow at a time, and a new one waits rather than replacing the one running: the database job
+# searches ChEMBL and ICE compound by compound into a cache that is only written when the job ends, so two runs at
+# once would make every one of those requests twice and race for the same cache entry. cancel-in-progress stays
+# false for the same reason - a cancelled run throws away the downloads it had already made.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   IMAGE: localhost/ooc-drug-ml:latest
   RUN: podman run --rm -v ${{ github.workspace }}:/work -w /work localhost/ooc-drug-ml:latest make
@@ -38,9 +46,7 @@ jobs:
         with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
       - uses: actions/cache/restore@v6
         with: {path: output/cache, key: "downloads-${{ hashFiles('data/compound_list.csv') }}", restore-keys: "downloads-"}
-      # Every stage that makes the database, not just the rename that finishes it: `make database` is the last of
-      # STAGES and moves output/building.db into place, so on its own it has nothing to move.
-      - run: podman load -q -i image.tar && $RUN schema rdkit chembl ice chromatography database
+      - run: podman load -q -i image.tar && $RUN database
       # Kept even when the stage above fails: ChEMBL and ICE are searched compound by compound into output/cache,
       # so a run that stops partway still leaves its downloads for the next one instead of starting over.
       - if: always()

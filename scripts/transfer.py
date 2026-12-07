@@ -41,7 +41,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt   # noqa: E402
 import numpy as np   # noqa: E402
-from chemometrics import SETS, SET_COLORS, STYLE, darker, endpoint_folder   # noqa: E402
+from chemometrics import SETS, SET_COLORS, STYLE, darker, endpoint_folder, measured_only   # noqa: E402
 from matplotlib.lines import Line2D   # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 from models import N_TREES, make, predict   # noqa: E402
@@ -99,7 +99,7 @@ q_sets = {s: load_file(OUT / f"qsrr_{s}.safetensors") for s in SETS}
 qmeta = meta_of(OUT / "qsrr_pca.safetensors")
 q_pred = load_file(OUT / "qsrr_predictions.safetensors")
 qpmeta = meta_of(OUT / "qsrr_predictions.safetensors")
-f_sets = {s: load_file(OUT / f"fu_{s}.safetensors") for s in SETS}
+f_sets = {s: measured_only(load_file(OUT / f"fu_{s}.safetensors")) for s in SETS}
 fmeta = meta_of(OUT / "fu_pca.safetensors")
 f_pred = load_file(OUT / "fu_predictions.safetensors")
 

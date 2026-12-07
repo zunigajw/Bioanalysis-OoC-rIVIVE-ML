@@ -38,7 +38,7 @@ import pandas as pd
 import torch
 from applicability import Domain, accuracy_inside, coverage
 from chemometrics import (ALGORITHMS, CONTROL_PROPERTIES, CONTROLS, ENDPOINTS, OECD_PRINCIPLES, SETS, VIF_CLEAN,
-                          endpoint_folder, label)
+                          endpoint_folder, label, measured_only)
 from equation import complexity
 from joblib import Parallel, delayed
 from models import GRIDS, LEARNING_FRACTIONS, MIN_GROUPS, N_TREES, N_TREES_CV, PI_LEVEL, SEED, SELECT_FOLDS, SPLITS
@@ -96,10 +96,20 @@ print(f"positive control: {len(control_cols)} of {len(CONTROL_PROPERTIES)} prope
          if missing_controls else " (" + ", ".join(control_names) + ")"), flush=True)
 j_target = info["targets"].index(PRIMARY)
 code = {c: s for s, c in info["split_codes"].items()}
-rows = {k: sets["pca"][k] for k in ("x", "y", "y_low", "y_high", "y_sd", "n_records", "compound_id", "group")}
+rows = {k: sets["pca"][k]
+        for k in ("x", "y", "y_low", "y_high", "y_sd", "n_records", "compound_id", "group", "censor")}
 cluster = {s: sets[s]["cluster"] for s in SETS}
 split = {s: np.array([code[c] for c in sets[s]["split"]]) for s in SETS}
+# The censored rows are set aside (chemometrics.measured_only): every algorithm below fits least squares, which
+# reads y as a measurement, and a bound read that way is a number nobody observed. They stay whole in the tensor
+# and are fitted as bounds by tobit.py, the one stage that can read them - no model below ever sees them.
+measured = rows["censor"] == 0
+n_bounds = int((~measured).sum())
+rows = measured_only(rows)
+cluster = {s: c[measured] for s, c in cluster.items()}
+split = {s: v[measured] for s, v in split.items()}
 n_rows = len(rows["compound_id"])
+print(f"{n_rows} measured compounds fitted; {n_bounds} censored rows set aside for tobit.py", flush=True)
 with database(db) as con:
     compound_name = pd.read_sql("SELECT compound_id, name FROM compounds", con).set_index("compound_id").name
 x_all, y_all = rows["x"], rows["y"][:, j_target]

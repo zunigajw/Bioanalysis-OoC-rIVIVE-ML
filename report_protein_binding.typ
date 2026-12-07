@@ -68,3 +68,35 @@ The two figures that read the whole study at once; they open the retention part 
       (right), best algorithm of the set.])
   ]
 ]
+
+= The censored records, read as bounds
+
+Of the #(TB.rows.measured + TB.rows.left + TB.rows.right) structures in the model inputs,
+#(TB.rows.left + TB.rows.right) carry a bound rather than a measurement: #TB.rows.left are at or below the value
+printed and #TB.rows.right at or above it, either because the assay reported a relation or because it reported
+complete binding, which is read here as a fraction unbound at or below #calc.round(calc.pow(10.0, TB.floor_log10_fu), digits: 4).
+Least squares reads the target as a measurement, so every number reported above is fitted on the measured rows
+alone and no bound enters them. The figure below fits the same clusters on the same selected features both ways
+and scores both on the same held-out measured rows.
+
+#figure(
+  table(
+    columns: (2fr,) + (1fr,) * 5,
+    align: (left,) + (right,) * 5,
+    table.header([*Cluster set*], [*RMSE, least squares*], [*RMSE, Tobit*], [*R#super[2], least squares*],
+      [*R#super[2], Tobit*], [*Bounds respected*]),
+    ..for s in sets {
+      let p = TB.pooled.at(s)
+      ([#setname(s)], [#f(p.least_squares.RMSE)], [#f(p.tobit.RMSE)], [#f(p.least_squares.R2, d: 2)],
+       [#f(p.tobit.R2, d: 2)],
+       [#pct(p.bounds_respected.least_squares) #sym.arrow #pct(p.bounds_respected.tobit)])
+    },
+  ),
+  caption: [Each cluster set's held-out measured rows, fitted both ways, and the share of the held-out bounds the
+    prediction falls on the side of (least squares #sym.arrow Tobit), out of #TB.pooled.pca.bounds_respected.of
+    bounds held out of the PCA set.],
+)
+
+#fig(TB.figure, [The censored records fitted as bounds. A and B: the same held-out measured rows under both fits.
+  C: the held-out bounds, which neither fit was given, and whether each prediction falls on the side the record
+  states. D: where the bounds sit against the measured values.])

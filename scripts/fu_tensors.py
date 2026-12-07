@@ -43,7 +43,10 @@ warnings.filterwarnings("ignore")
 
 SEED = 42
 SYSTEMS = ("in vitro", "unspecified")   # a value whose assay format ChEMBL does not give is counted as in vitro
-FU_ZERO = "fraction unbound reported as 0 (censored: bound beyond the assay's floor, not a measured value)"
+FLOOR = 0.005   # fraction unbound a PPB printed as 100% stands for: PPB >= 99.5%, the precision it was reported at
+FU_ZERO = ("fraction unbound reported as 0, or PPB at or above 100: the assay's floor printed without the floor. "
+           "Kept as a left bound (censor -1) at the smallest fraction unbound measured in this set, not as a "
+           "measurement of zero")
 # A compound whose own published measurements disagree by more than this is not modelled. The endpoint carries real
 # assay noise - the pooled within-compound standard deviation of these records is about 0.48 log10 units, which is
 # the floor no model can beat - but 15% of the repeatedly measured compounds disagree by more than a whole log
@@ -81,10 +84,29 @@ fu[is_fu & no_unit] = records.value[is_fu & no_unit]
 fu[is_fu & (records.units == "%")] = records.value[is_fu & (records.units == "%")] / 100
 fu[is_ppb & (records.units == "%")] = 1 - records.value[is_ppb & (records.units == "%")] / 100
 records["fu"] = fu
+
+# ---- censored records: a bound the assay could not see past, not a measurement ---------------------------------------
+# ChEMBL prints a relation beside the value when the assay could not resolve it. "<" or "<=" on Fu, and ">" or ">="
+# on PPB (which flips, because fu = 1 - PPB / 100), both say the same thing: the true fraction unbound lies at or
+# below the number printed. The other two directions say it lies at or above it. A fraction unbound reported as 0,
+# and a PPB of 100 or more, are that statement made with the assay's floor left out.
+#
+# Read as if measured, each one puts a value nobody observed into the target. Dropped, the most strongly bound
+# compounds leave the model altogether, which is the end of the range this endpoint is about. They are kept here as
+# what they are: the row carries the bound in y and its direction in `censor` (-1 the value is at or below y, 0
+# measured, +1 at or above), and fu_model.py fits them with a Tobit likelihood, which reads a bound as a bound.
+LEFT, RIGHT, MEASURED = -1, 1, 0
+RELATIONS = (None, "=", "<", "<=", ">", ">=")
+censor = pd.Series(MEASURED, index=records.index, dtype=int)
+censor[is_fu & records.relation.isin(["<", "<="])] = LEFT
+censor[is_fu & records.relation.isin([">", ">="])] = RIGHT
+censor[is_ppb & records.relation.isin([">", ">="])] = LEFT      # bound at least this much -> unbound at most that
+censor[is_ppb & records.relation.isin(["<", "<="])] = RIGHT
+records["censor"] = censor
+
 reason = pd.Series(None, index=records.index, dtype=object)
 reason[~records.system.isin(SYSTEMS)] = "in vivo value"
-reason[~records.relation.isin([None, "="]) & reason.isna()] = "censored value (relation " + \
-    records.relation.fillna("") + ")"
+reason[~records.relation.isin(RELATIONS) & reason.isna()] = "relation not readable: " + records.relation.fillna("")
 # The endpoint is binding in human plasma, so the matrix has to be plasma. ChEMBL files other matrices under the
 # same two parameters, and they were being pooled into the target: 81 rows of liver, 51 of blood, 46 of occipital
 # cortex, 29 of intestine and 8 of kidney, plus an assay measuring the unbound fraction in HEK293 cell homogenate.
@@ -106,8 +128,16 @@ reason[records.assay_format.eq("single protein format") & reason.isna()] = \
     "purified protein, not plasma (single protein format)"
 reason[records.value.isna() & reason.isna()] = "no value reported"
 reason[records.fu.isna() & reason.isna()] = "unit not usable: " + records.units.fillna("(none)")
-reason[((records.fu < 0) | (records.fu > 1)) & reason.isna()] = "fraction unbound outside 0 to 1"
-reason[(records.fu == 0) & reason.isna()] = FU_ZERO
+reason[records.fu.gt(1) & reason.isna()] = "fraction unbound above 1"
+# A fraction unbound of zero, or a PPB of 100 or more, is the assay's floor printed without the floor. What the
+# record actually says is that binding was complete to the precision it was reported at: a PPB printed as 100% is
+# PPB >= 99.5%, so the fraction unbound is at or below 0.005. That is the bound used, and it is deliberately not
+# the smallest value measured in the set (3.6e-07, which is far below anything plasma binding resolves): a bound
+# that extreme is a claim the record does not make, and under a Tobit likelihood it would drag the fit down with
+# it. FLOOR is written into the tensor so the model and the report both name the same number.
+at_floor = reason.isna() & records.fu.le(0)
+records.loc[at_floor, "censor"] = LEFT
+records.loc[at_floor, "fu"] = FLOOR
 records["left_out"] = reason
 used = records[records.left_out.isna()].copy()
 
@@ -122,29 +152,42 @@ used = records[records.left_out.isna()].copy()
 used["skeleton"] = used.compound_id.map(skeleton)
 representative = used.groupby("skeleton").compound_id.min()
 used["structure_id"] = used.skeleton.map(representative)
-by = used.groupby("structure_id").fu
+# A measurement outranks a bound. Where a structure has even one measured record, its bounds are set aside: the
+# measurement is the stronger statement whether or not they agree. A structure with nothing but bounds keeps them
+# and is modelled as censored, unless its bounds point both ways, which says nothing and leaves the structure out.
+measured_structure = used.censor.eq(MEASURED).groupby(used.structure_id).any()
+counts = used.censor.eq(MEASURED) | ~used.structure_id.map(measured_structure)
+ways = used[counts].groupby("structure_id").censor.nunique()
+contradictory = set(ways[ways > 1].index)
+counts &= ~used.structure_id.isin(contradictory)
+records.loc[records.compound_id.isin(used.compound_id[used.structure_id.isin(contradictory)]), "left_out"] = \
+    "bounds that point both ways and no measurement"
+kept = used[counts]
+by = kept.groupby("structure_id").fu
 rows = pd.DataFrame({"fu": by.median(), "fu low": by.min(), "fu high": by.max(), "fu sd": by.std(),
-                     "n_records": by.size(),
-                     "compounds collapsed": used.groupby("structure_id").compound_id.nunique()}) \
+                     "n_records": by.size(), "censor": kept.groupby("structure_id").censor.max(),
+                     "compounds collapsed": kept.groupby("structure_id").compound_id.nunique()}) \
     .reset_index().rename(columns={"structure_id": "compound_id"})
 rows["log10_fu"] = np.log10(rows.fu)
 rows["log10_fu low"] = np.log10(rows["fu low"])
 rows["log10_fu high"] = np.log10(rows["fu high"])
-rows["log10_fu sd"] = used.assign(l=np.log10(used.fu)).groupby("structure_id").l.std().to_numpy()
-rows["records from Fu"] = used[used.parameter == "Fu"].groupby("structure_id").size().reindex(rows.compound_id) \
+rows["log10_fu sd"] = kept.assign(l=np.log10(kept.fu)).groupby("structure_id").l.std().to_numpy()
+rows["records from Fu"] = kept[kept.parameter == "Fu"].groupby("structure_id").size().reindex(rows.compound_id) \
     .fillna(0).astype(int).to_numpy()
-rows["records from PPB"] = used[used.parameter == "PPB"].groupby("structure_id").size().reindex(rows.compound_id) \
+rows["records from PPB"] = kept[kept.parameter == "PPB"].groupby("structure_id").size().reindex(rows.compound_id) \
     .fillna(0).astype(int).to_numpy()
 # Which compound went into which structure, for the compounds that are no longer a row of their own.
-into = used[["compound_id", "structure_id"]].drop_duplicates().set_index("compound_id").structure_id
+into = kept[["compound_id", "structure_id"]].drop_duplicates().set_index("compound_id").structure_id
 collapsed_into = into[into.index.to_numpy() != into.to_numpy()]
-print(f"{len(rows)} structures from {used.compound_id.nunique()} compounds with a usable record: "
+print(f"{len(rows)} structures from {kept.compound_id.nunique()} compounds with a usable record: "
       f"{len(collapsed_into)} collapsed into another compound sharing its InChIKey skeleton (stereoisomers and "
       f"salts, which the descriptors do not distinguish); on the full InChIKey nothing collapses")
 
 # ---- compounds whose own measurements disagree too much to model ----------------------------------------------------
 spread = (rows["log10_fu high"] - rows["log10_fu low"]).to_numpy()
-too_wide = spread > SPREAD_MAX
+# Only measured rows are judged on spread: a censored row's records are bounds, and bounds that sit apart are not
+# measurements disagreeing, they are assays that stopped at different places.
+too_wide = (spread > SPREAD_MAX) & rows.censor.eq(MEASURED).to_numpy()
 noise_floor = float(np.sqrt(np.nansum((rows.n_records - 1) * rows["log10_fu sd"].fillna(0.0) ** 2)
                             / max(1, int((rows.n_records - 1).sum()))))
 repeated = int((rows.n_records > 1).sum())
@@ -217,6 +260,14 @@ meta = {**dinfo, "targets": list(TARGETS.values()), "target_columns": list(TARGE
         "record_rule": {"plasma_tissues": list(PLASMA_TISSUES), "other_matrix_pattern": OTHER_MATRIX,
                         "excluded_assay_formats": ["single protein format"],
                         "spread_max_log10": SPREAD_MAX,
+                        "censoring": "a relation on the record ('<', '<=' on Fu; '>', '>=' on PPB, which flips) is "
+                                     "kept as a bound in censor (-1 at or below y, 0 measured, +1 at or above). A "
+                                     "measurement outranks a bound within a structure; a structure whose bounds "
+                                     "point both ways and that has no measurement is left out",
+                        "floor_fu": FLOOR, "floor_log10_fu": float(np.log10(FLOOR)),
+                        "censored_rows": {"left": int((rows.censor == LEFT).sum()),
+                                          "right": int((rows.censor == RIGHT).sum()),
+                                          "measured": int((rows.censor == MEASURED).sum())},
                         "collapsed_on": "InChIKey skeleton (first 14 characters): one row per structure, the "
                                         "median of every record of every compound sharing it",
                         "structures": int(len(rows)),
@@ -224,6 +275,9 @@ meta = {**dinfo, "targets": list(TARGETS.values()), "target_columns": list(TARGE
                         "compounds_left_out_for_spread": int(too_wide.sum())}}
 meta.pop("names", None)
 common = {"x": x, "y": y, "y_low": y_low, "y_high": y_high, "y_sd": y_sd, "y_mask": ~np.isnan(y),
+          # -1 the value is at or below y, 0 measured, +1 at or above: what fu_model.py fits with a Tobit
+          # likelihood, and what any other reader needs to know before treating y as a measurement.
+          "censor": rows.censor.to_numpy(np.int64),
           "n_records": rows.n_records.to_numpy(np.int64), "compound_id": rows.compound_id.to_numpy(np.int64),
           "group": rows.compound_id.map(group).to_numpy(np.int64)}
 for s in SETS:

@@ -77,7 +77,22 @@ def converted(r):
     return 1 - r.value / 100 if r.units == "%" else None
 
 
-usable = records[records.system.isin(SYSTEMS) & records.relation.isin([None, "="]) & records.value.notna()].copy()
+LEFT, RIGHT, MEASURED = -1, 1, 0
+FLOOR = RULE["floor_fu"]
+
+
+def censored(r):
+    """Which way a record's relation points, read from the printed value: -1 the fraction unbound is at or below it,
+    0 measured, +1 at or above. PPB flips, because fu = 1 - PPB / 100: a record saying the compound is at least 99%
+    bound says the unbound fraction is at most 0.01."""
+    if r.relation in (None, "=") or pd.isna(r.relation):
+        return MEASURED
+    at_most = r.relation in ("<", "<=")
+    return (LEFT if at_most else RIGHT) if r.parameter == "Fu" else (RIGHT if at_most else LEFT)
+
+
+usable = records[records.system.isin(SYSTEMS)
+                 & records.relation.isin([None, "=", "<", "<=", ">", ">="]) & records.value.notna()].copy()
 # The matrix has to be human plasma, serum or blood, and the assay has to be plasma rather than a purified protein
 # or another tissue: the same three screens fu_tensors.py declares in its metadata.
 tissue_ok = usable.sample_tissue.isna() | usable.sample_tissue.isin(RULE["plasma_tissues"])
@@ -85,9 +100,13 @@ matrix_ok = ~usable.assay_description.fillna("").str.contains(RULE["other_matrix
 format_ok = ~usable.assay_format.isin(RULE["excluded_assay_formats"])
 usable = usable[tissue_ok & matrix_ok & format_ok]
 usable["fu"] = [converted(r) for r in usable.itertuples()]
-# A value reported as 0 is censored (bound beyond the assay's floor), not measured, and is left out: the rule the
-# tensor declares (info["fu_zero"]).
-usable = usable[usable.fu.notna() & (usable.fu > 0) & (usable.fu <= 1)]
+usable["censor"] = [censored(r) for r in usable.itertuples()]
+usable = usable[usable.fu.notna() & (usable.fu <= 1)]
+# A value at or below zero is the assay's floor printed without it: a left bound at the declared floor, not a
+# measurement of zero (info["fu_zero"], RULE["floor_fu"]).
+at_floor = usable.fu <= 0
+usable.loc[at_floor, "censor"] = LEFT
+usable.loc[at_floor, "fu"] = FLOOR
 
 
 def structures(reference):
@@ -96,10 +115,18 @@ def structures(reference):
     r = reference.copy()
     r["skeleton"] = r.compound_id.map(skeleton)
     r["structure_id"] = r.skeleton.map(r.groupby("skeleton").compound_id.min())
+    # A measurement outranks a bound; a structure with only bounds keeps them unless they point both ways.
+    has_measured = r.censor.eq(MEASURED).groupby(r.structure_id).any()
+    keep = r.censor.eq(MEASURED) | ~r.structure_id.map(has_measured)
+    ways = r[keep].groupby("structure_id").censor.nunique()
+    keep &= ~r.structure_id.isin(set(ways[ways > 1].index))
+    r = r[keep]
     by = r.groupby("structure_id").fu
-    frame = pd.DataFrame({"fu": by.median(), "low": by.min(), "high": by.max()})
+    frame = pd.DataFrame({"fu": by.median(), "low": by.min(), "high": by.max(),
+                          "censor": r.groupby("structure_id").censor.max()})
     spread = np.log10(frame.high) - np.log10(frame.low)
-    return frame.fu[spread <= RULE["spread_max_log10"]]
+    # Spread is a disagreement between measurements; bounds that stop at different places are not that.
+    return frame.fu[(spread <= RULE["spread_max_log10"]) | frame.censor.ne(MEASURED)]
 
 
 def rows_match(reference):
@@ -112,9 +139,28 @@ def rows_match(reference):
 
 
 with_invivo = pd.concat([usable, records[(records.system == "in vivo") & records.value.notna()]
-                        .assign(fu=lambda t: [converted(r) for r in t.itertuples()]).dropna(subset=["fu"])])
+                        .assign(fu=lambda t: [converted(r) for r in t.itertuples()], censor=MEASURED)
+                        .dropna(subset=["fu"])])
 check("Tensor fraction unbound = median of the in vitro records (PPB read as 1 - PPB / 100)", rows_match,
       (usable,), (with_invivo,), "in vivo records put back")
+
+
+def censoring_matches(d):
+    """Every row says which it is, and the counts are the ones the tensor declares: a bound read as a measurement
+    is the error this catches, and it is the one that silently moves the whole target."""
+    c = d["censor"]
+    declared = RULE["censored_rows"]
+    found = {"left": int((c == LEFT).sum()), "measured": int((c == MEASURED).sum()),
+             "right": int((c == RIGHT).sum())}
+    ok = found == declared and bool(np.isin(c, (LEFT, MEASURED, RIGHT)).all())
+    return ok, (f"{found['measured']} measured, {found['left']} at or below their value, {found['right']} at or "
+                f"above, against the declared {declared}")
+
+
+miscounted = {**data["pca"], "censor": data["pca"]["censor"].copy()}
+miscounted["censor"][np.flatnonzero(miscounted["censor"] == LEFT)[0]] = MEASURED
+check("Censored rows are carried as bounds, not as measurements", censoring_matches,
+      (data["pca"],), (miscounted,), "one bound relabelled as a measurement")
 
 
 def target_is_log(d):

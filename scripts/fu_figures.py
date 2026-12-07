@@ -27,7 +27,7 @@ import matplotlib.pyplot as plt   # noqa: E402
 import numpy as np   # noqa: E402
 from chemometrics import (ALGORITHMS, ALL_ALGORITHMS, ALGORITHM_COLORS, CLUSTER_COLORS, CONTROLS,  # noqa: E402
                           CONTROL_COLORS, ENDPOINTS, SETS, SET_COLORS, SHAP_CMAP, SHAP_TOP, SPLITS, STYLE, darker,
-                          endpoint_folder, swarm)
+                          endpoint_folder, measured_only, swarm)
 from matplotlib.cm import ScalarMappable   # noqa: E402
 from matplotlib.lines import Line2D   # noqa: E402
 from plots import GRID_SUFFIX, algorithm_grid, clear_but_grids   # noqa: E402
@@ -55,7 +55,7 @@ FOLDER = endpoint_folder("protein_binding")   # relative to the project folder
 plt.rcParams.update(STYLE)
 
 results = json.loads((OUT / "fu_results.json").read_text())
-sets = {s: load_file(OUT / f"fu_{s}.safetensors") for s in SETS}
+sets = {s: measured_only(load_file(OUT / f"fu_{s}.safetensors")) for s in SETS}
 saved = load_file(OUT / "fu_predictions.safetensors")
 with safe_open(OUT / "fu_pca.safetensors", "np") as f:
     info = json.loads(f.metadata()["info"])

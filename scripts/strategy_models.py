@@ -48,7 +48,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt   # noqa: E402
 import numpy as np   # noqa: E402
 import pandas as pd   # noqa: E402
-from chemometrics import SETS, STYLE, shared_folder   # noqa: E402
+from chemometrics import SETS, STYLE, measured_only, shared_folder   # noqa: E402
 from joblib import Parallel, delayed   # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 from models import GRIDS_STRATEGY as GRIDS   # noqa: E402
@@ -235,7 +235,9 @@ tables = {}
 for endpoint, spec in ENDPOINTS.items():
     tables[endpoint] = {}
     for s in SETS:
-        data = load_file(OUT / spec["file"].format(s=s))
+        # measured_only: the fraction-unbound tensor carries censored rows as bounds, and every model fitted below
+        # is a least-squares fit. The retention tensor has no censor column and comes back unchanged.
+        data = measured_only(load_file(OUT / spec["file"].format(s=s)))
         with safe_open(OUT / spec["file"].format(s=s), "np") as f:
             info = json.loads(f.metadata()["info"])
         code = {c: name for name, c in info["split_codes"].items()}
