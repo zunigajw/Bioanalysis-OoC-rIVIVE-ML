@@ -15,7 +15,6 @@ on:
 env:
   IMAGE: localhost/ooc-drug-ml:latest
   RUN: podman run --rm -v ${{ github.workspace }}:/work -w /work localhost/ooc-drug-ml:latest make
-  KEY: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}"
 
 jobs:
   container:
@@ -25,7 +24,7 @@ jobs:
       - uses: actions/checkout@v7
       - id: cache
         uses: actions/cache@v6
-        with: {path: image.tar, key: "${{ env.KEY }}"}
+        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}"}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: podman build -t $IMAGE -f Containerfile . && podman save -o image.tar $IMAGE
 
@@ -36,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
       - uses: actions/cache@v6
         with: {path: output/cache, key: "downloads-${{ hashFiles('data/compound_list.csv') }}", restore-keys: "downloads-"}
       - run: podman load -q -i image.tar && $RUN database
@@ -54,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
       - uses: actions/download-artifact@v8
         with: {name: database, path: output}
       - run: podman load -q -i image.tar && $RUN tensors ionization chemberta clinical_fu
@@ -73,7 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
       - uses: actions/download-artifact@v8
         with: {name: database, path: output}
       - uses: actions/download-artifact@v8
@@ -95,7 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
       - uses: actions/download-artifact@v8
         with: {name: database, path: output}
       - uses: actions/download-artifact@v8
@@ -119,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
       - uses: actions/download-artifact@v8
         with: {name: database, path: output}
       - uses: actions/download-artifact@v8
@@ -146,7 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
-        with: {path: image.tar, key: "${{ env.KEY }}", fail-on-cache-miss: true}
+        with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
       - uses: actions/download-artifact@v8
         with: {name: database, path: output}
       - uses: actions/download-artifact@v8
