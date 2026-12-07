@@ -7,6 +7,7 @@ figure scripts (qsrr_figures.py, fu_figures.py) call the same function for every
 the grids the model stage left on disk, so a grid is never drawn twice and is the same whichever script drew it.
 """
 import re
+import textwrap
 
 import matplotlib
 matplotlib.use("Agg")
@@ -21,6 +22,37 @@ GRID_SUFFIX = " - 4 algorithms.png"   # how every grid file ends: what the figur
 def method_file_name(method_id, name):
     """A method's name usable as a file name: "M07 BiP 150 mm, 20 min"."""
     return re.sub(r'[<>:"/\\|?*]', "", f"M{method_id:02d} " + name.replace(" | ", ", "))
+
+
+def panel(ax, title):
+    """The heading of one panel of a multi-panel figure, in the single style they all share."""
+    ax.set_title(title, loc="left", fontsize=12, weight="bold")
+
+
+def headline(fig, title, note=None, pad=0.012, size=19, note_size=12.5):
+    """Draws a figure's title, and the note below it, above everything the figure already holds.
+
+    Both are placed from the measured top of the panels rather than from a y chosen by hand, so a panel heading
+    that runs to one more line moves the pair up instead of being overwritten by it, and the note is broken into
+    lines that measure narrower than the figure instead of running off its edge. Call it once the panels are
+    drawn and save with bbox_inches="tight", which trims the canvas back to what is on it.
+    """
+    r = fig.canvas.get_renderer()
+    to_fig = fig.transFigure.inverted().transform
+    page = fig.get_window_extent()
+    y = max((float(to_fig((0, ax.get_tightbbox(r).y1))[1]) for ax in fig.axes), default=1.0)
+    if note:
+        note = " ".join(note.split())   # the breaks are measured here, so any the caller typed are not kept
+        width = max(len(note), 25)
+        while True:
+            drawn = fig.text(0.5, y + pad, textwrap.fill(note, width), ha="center", va="bottom", fontsize=note_size,
+                             color="0.25")
+            if drawn.get_window_extent(r).width <= 0.94 * page.width or width <= 24:
+                break
+            drawn.remove()
+            width = int(width * 0.82)
+        y = float(to_fig((0, drawn.get_window_extent(r).y1))[1])
+    fig.text(0.5, y + pad, title, ha="center", va="bottom", fontsize=size, weight="bold")
 
 
 def algorithm_grid(path, title, data, metrics_of, xlabel, ylabel, axis=None, point=42, bar_width=1.0, bar_alpha=0.9,

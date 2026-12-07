@@ -45,6 +45,7 @@ from chemometrics import SETS, SET_COLORS, STYLE, darker, endpoint_folder   # no
 from matplotlib.lines import Line2D   # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 from models import N_TREES, make, predict   # noqa: E402
+from plots import headline, panel   # noqa: E402
 from safetensors import safe_open   # noqa: E402
 from safetensors.numpy import load_file   # noqa: E402
 from scipy.stats import rankdata, spearmanr   # noqa: E402
@@ -70,6 +71,23 @@ def meta_of(path):
 
 def num(x):
     return np.nan if x is None else float(x)
+
+
+def plain(x):
+    """A value as JSON can hold it: a number that is not finite becomes null, every numpy scalar a Python one.
+    json.dumps writes a bare NaN otherwise, which no JSON parser accepts, the one the report reads included, and
+    a model that could not be scored is exactly what null says."""
+    if isinstance(x, dict):
+        return {k: plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [plain(v) for v in x]
+    if isinstance(x, (bool, np.bool_)):
+        return bool(x)
+    if isinstance(x, (int, np.integer)):
+        return int(x)
+    if isinstance(x, (float, np.floating)):
+        return float(x) if np.isfinite(x) else None
+    return x
 
 
 # ---- what is read ---------------------------------------------------------------------------------------------
@@ -375,7 +393,7 @@ overlap = len({int(c) for c in rows["compound_id"]} & fitted_in_fu["pca"])
 # the figure
 # =================================================================================================================
 fig = plt.figure(figsize=(26, 12.5))
-grid = fig.add_gridspec(2, 3, wspace=0.34, hspace=0.52, left=0.045, right=0.985, top=0.855, bottom=0.075)
+grid = fig.add_gridspec(2, 3, wspace=0.34, hspace=0.52, left=0.045, right=0.985, top=0.87, bottom=0.075)
 ax_a, ax_b, ax_c = (fig.add_subplot(grid[0, j]) for j in range(3))
 ax_d, ax_e, ax_f = (fig.add_subplot(grid[1, j]) for j in range(3))
 
@@ -392,8 +410,8 @@ ax_a.axhline(0, color="0.35", lw=1.1, zorder=4)
 ax_a.set_xticks(range(len(labels)))
 ax_a.set_xticklabels([lab.replace(", ", ",\n") for lab in labels], fontsize=9)
 ax_a.set_ylabel("Change in held-out RMSE\n(transferred features minus base)")
-ax_a.set_title("A. The transferred features against the\nheld-out error of each method\n(below zero = the transfer "
-               "lowers the error)", loc="left", fontsize=12, weight="bold")
+panel(ax_a, "A. The transferred features against the\nheld-out error of each method\n(below zero = the transfer "
+            "lowers the error)")
 ax_a.legend(fontsize=9, frameon=False, ncol=2, loc="upper left")
 ax_a.set_ylim(ax_a.get_ylim()[0], 1.6 * max(ax_a.get_ylim()[1], 1e-3))
 ax_a.grid(axis="y", color="0.93", lw=0.7, zorder=0)
@@ -411,8 +429,8 @@ ax_b.set_yticklabels([r["feature"] if len(r["feature"]) <= 38 else r["feature"][
 ax_b.axvline(0, color="0.35", lw=1.1, zorder=4)
 ax_b.set_xlabel("Partial Spearman with the retention apex residual\n(median over the methods, that method's own "
                 "features held)")
-ax_b.set_title("B. What the protein-binding model leans on,\nagainst what the retention model gets wrong\n(the "
-               f"{len(links)} strongest of its top descriptors)", loc="left", fontsize=12, weight="bold")
+panel(ax_b, "B. What the protein-binding model leans on,\nagainst what the retention model gets wrong\n(the "
+            f"{len(links)} strongest of its top descriptors)")
 ax_b.grid(axis="x", color="0.93", lw=0.7, zorder=0)
 
 # ---- C ----------------------------------------------------------------------------------------------------------
@@ -432,8 +450,8 @@ if phase_delta:
 else:
     ax_c.text(0.5, 0.5, "no compound is measured on both phases at the same gradient time",
               transform=ax_c.transAxes, ha="center", va="center")
-ax_c.set_title("C. The same compounds on the two phases,\nsame gradient time (dashed = equal elution;\nthe "
-               "descriptors that track the shift)", loc="left", fontsize=12, weight="bold")
+panel(ax_c, "C. The same compounds on the two phases,\nsame gradient time (dashed = equal elution;\nthe "
+            "descriptors that track the shift)")
 ax_c.grid(color="0.93", lw=0.7, zorder=0)
 
 # ---- D ----------------------------------------------------------------------------------------------------------
@@ -466,8 +484,7 @@ if have_pH and have_mp:
     ax_d.legend(fontsize=9, frameon=False, loc="lower right")
 ax_d.set_xlabel("log D at pH 7.4 (the plasma the binding is measured in)")
 ax_d.set_ylabel("log D in the mobile phase\n(what the column sees)")
-ax_d.set_title("D. The two pH values the endpoints live at\n(dashed = the same value at both)", loc="left",
-               fontsize=12, weight="bold")
+panel(ax_d, "D. The two pH values the endpoints live at\n(dashed = the same value at both)")
 ax_d.grid(color="0.93", lw=0.7, zorder=0)
 
 # ---- E ----------------------------------------------------------------------------------------------------------
@@ -487,8 +504,8 @@ ax_e.set_xticklabels([SETS[s].replace("Tanimoto t-SNE", "Tanimoto\nt-SNE") + "\n
                      fontsize=10.5)
 ax_e.set_ylim(0, 1.3)
 ax_e.set_ylabel("Share of the atlas compounds")
-ax_e.set_title("E. The applicability domains of the two\nendpoints over the whole atlas\n(leverage against each "
-               "endpoint's own h*)", loc="left", fontsize=12, weight="bold")
+panel(ax_e, "E. The applicability domains of the two\nendpoints over the whole atlas\n(leverage against each "
+            "endpoint's own h*)")
 ax_e.legend(fontsize=9.5, frameon=False, ncol=2, loc="upper left")
 ax_e.grid(axis="y", color="0.93", lw=0.7, zorder=0)
 
@@ -502,19 +519,16 @@ if np.isfinite(rho_fu):
               bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="0.6"))
 ax_f.set_xlabel("Predicted log10 fraction unbound (PCA clusters)")
 ax_f.set_ylabel("Retention apex residual\n(observed minus predicted)")
-ax_f.set_title("F. The predicted fraction unbound against\nwhat the retention model gets wrong", loc="left",
-               fontsize=12, weight="bold")
+panel(ax_f, "F. The predicted fraction unbound against\nwhat the retention model gets wrong")
 ax_f.grid(color="0.93", lw=0.7, zorder=0)
 
-n_transfer = int(len(TRANSFER_NAMES))
-fig.suptitle("Transfer between the endpoints: what the protein-binding model carries over to retention",
-             fontsize=19, weight="bold", y=0.975)
-fig.text(0.5, 0.925, f"The two endpoints are fitted separately and share only the cluster design. Each method's own "
-         f"model is refitted here on its own selected features plus {n_transfer} transferred ones (the predicted "
-         f"log10 fraction unbound, the cluster posterior and the mixture confidence) and scored on the same "
-         f"held-out rows.\nNothing in either endpoint's own results is changed. The predicted fraction unbound is "
-         f"the protein-binding model's fitted value for the {overlap} LC compounds it also fitted and an "
-         f"out-of-sample prediction for the rest.", ha="center", va="top", fontsize=12.5, color="0.25")
+headline(fig, "Transfer between the endpoints: what the protein-binding model carries over to retention",
+         f"The two endpoints are fitted separately and share only the cluster design. Each method's own model is "
+         f"refitted here on its own selected features plus {len(TRANSFER_NAMES)} transferred ones (the predicted "
+         f"log10 fraction unbound, the cluster posterior and the mixture confidence) and scored on the same held-out "
+         f"rows. Nothing in either endpoint's own results is changed. The predicted fraction unbound is the "
+         f"protein-binding model's fitted value for the {overlap} LC compounds it also fitted and an out-of-sample "
+         f"prediction for the rest.")
 rel = f"{FOLDER}/Transfer from protein binding.png"
 fig.savefig(ROOT / rel, bbox_inches="tight")
 plt.close(fig)
@@ -535,9 +549,9 @@ summary = {
                                       "n": int(ok_f.sum())},
     "figure": rel,
 }
-(OUT / "transfer.json").write_text(json.dumps(summary, indent=1, sort_keys=True))
+(OUT / "transfer.json").write_text(json.dumps(plain(summary), indent=1, sort_keys=True))
 helped = sum(1 for s in transfer_scores for r in transfer_scores[s] if np.isfinite(r["delta_rmse"])
              and r["delta_rmse"] < 0)
 total = sum(1 for s in transfer_scores for r in transfer_scores[s] if np.isfinite(r["delta_rmse"]))
-print(f"transfer: {helped} of {total} set-method models have a lower held-out RMSE with the {n_transfer} "
+print(f"transfer: {helped} of {total} set-method models have a lower held-out RMSE with the {len(TRANSFER_NAMES)} "
       f"transferred features; {overlap} LC compounds are fitted by both endpoints -> {rel}, transfer.json")

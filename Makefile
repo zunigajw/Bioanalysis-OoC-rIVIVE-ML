@@ -43,6 +43,10 @@ FU         := $(OUT)/fu_pca.safetensors $(OUT)/fu_tsne.safetensors $(OUT)/fu_uma
               $(OUT)/fu_tanimoto.safetensors $(OUT)/fu_compounds.safetensors
 FU_RESULTS := $(OUT)/fu_results.json
 FU_FIGURES := $(OUT)/figures_protein_binding.json
+# What the protein-binding model carries over to retention: every method refitted on its own selected features plus
+# the transferred ones and scored on the same held-out rows. It reads both endpoints' results and writes into the
+# retention figures, so it runs after both model stages and after qsrr_figures.py, which clears that folder.
+TRANSFER := $(OUT)/transfer.json
 # The raw inputs sit flat in data/ (names with spaces: make reads them with each space escaped); data/inputs holds
 # the tensors the ETL delivers. The working spreadsheet is built from the raw inputs and the clinical workbook feeds
 # clinical_fu.py, so neither is a database input. (RAW, not INPUTS: INPUTS is data/inputs above, which clean removes.)
@@ -54,14 +58,14 @@ DB_CODE := $(addprefix scripts/,rdkit_features.py chembl.py ice.py chromatograph
 .PHONY: tensors clusters cluster_figures correlation_figures figure_index
 .PHONY: qsrr_tensors model figures report check working_spreadsheet
 .PHONY: fu_tensors fu_model fu_figures
-.PHONY: ionization chemberta clinical_fu cluster_designs strategy_models study_figures written_report
+.PHONY: ionization chemberta clinical_fu cluster_designs strategy_models study_figures transfer written_report
 all: $(DB) $(TENSORS) $(IONIZATION) $(CHEMBERTA) $(CLUSTERS) $(DESIGNS) $(CLINICAL) $(CLUSTER_FIGURES) \
      $(CORRELATION_FIGURES) \
-     $(QSRR) $(RESULTS) $(FIGURES) $(FU) $(FU_RESULTS) $(FU_FIGURES) $(STRATEGY) \
+     $(QSRR) $(RESULTS) $(FIGURES) $(FU) $(FU_RESULTS) $(FU_FIGURES) $(STRATEGY) $(TRANSFER) \
      $(STUDY_FIGURES) $(REPORT) figure_index
 
 # The one index of every figure, written last from the endpoint registry and what is on disk: Figures/00 Index.txt.
-figure_index: $(CLUSTER_FIGURES) $(CORRELATION_FIGURES) $(FIGURES) $(FU_FIGURES) $(STUDY_FIGURES)
+figure_index: $(CLUSTER_FIGURES) $(CORRELATION_FIGURES) $(FIGURES) $(FU_FIGURES) $(STUDY_FIGURES) $(TRANSFER)
 	$(PYTHON) scripts/figure_index.py
 
 # The study figures: the whole project read at once (both endpoints, the strategies, the design), drawn last.
@@ -70,6 +74,13 @@ $(STUDY_FIGURES): $(RESULTS) $(FU_RESULTS) $(STRATEGY) $(CORRELATION_FIGURES) sc
 
 study_figures:
 	$(PYTHON) scripts/study_figures.py $(DB)
+
+# The transfer between the endpoints, read from the saved models of both: nothing either endpoint reports is refitted.
+$(TRANSFER): $(RESULTS) $(FU_RESULTS) $(FIGURES) $(FU_FIGURES) scripts/transfer.py scripts/models.py scripts/plots.py
+	$(PYTHON) scripts/transfer.py $(DB)
+
+transfer:
+	$(PYTHON) scripts/transfer.py $(DB)
 
 # QSRR working spreadsheet: every analyte in Peaks.xlsx and every compound of the full analyte list linked to a
 # compound and its structure. New compounds are added to compound_list.csv. Only names not yet in the spreadsheet are
@@ -206,7 +217,7 @@ figures:
 # positive controls, read from the results files; Typst writes one PDF per part. It carries no interpretation.
 # The two study figures open both model parts. report_common.typ holds what the three share.
 $(OUT)/report_%.pdf: report_%.typ report_common.typ $(RESULTS) $(FIGURES) $(FU_RESULTS) $(FU_FIGURES) \
-                     $(STUDY_FIGURES) $(STRATEGY) $(CLUSTER_FIGURES) $(CORRELATION_FIGURES)
+                     $(STUDY_FIGURES) $(STRATEGY) $(CLUSTER_FIGURES) $(CORRELATION_FIGURES) $(TRANSFER)
 	$(PYTHON) -c "import typst; typst.compile('report_$*.typ', output='$@')"
 
 report:

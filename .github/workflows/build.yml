@@ -36,9 +36,16 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
         with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         with: {path: output/cache, key: "downloads-${{ hashFiles('data/compound_list.csv') }}", restore-keys: "downloads-"}
-      - run: podman load -q -i image.tar && $RUN database
+      # Every stage that makes the database, not just the rename that finishes it: `make database` is the last of
+      # STAGES and moves output/building.db into place, so on its own it has nothing to move.
+      - run: podman load -q -i image.tar && $RUN schema rdkit chembl ice chromatography database
+      # Kept even when the stage above fails: ChEMBL and ICE are searched compound by compound into output/cache,
+      # so a run that stops partway still leaves its downloads for the next one instead of starting over.
+      - if: always()
+        uses: actions/cache/save@v6
+        with: {path: output/cache, key: "downloads-${{ hashFiles('data/compound_list.csv') }}-${{ github.run_id }}"}
       - uses: actions/upload-artifact@v7
         with:
           name: database

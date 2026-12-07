@@ -14,6 +14,7 @@
 #let G = json("output/figures_clusters.json")
 #let C = json("output/figures_correlation.json")
 #let S = json("output/figures_study.json")
+#let T = json("output/transfer.json")
 #let f(x, d: 3) = if x == none { "n/a" } else { str(calc.round(x, digits: d)) }
 #let pct(x) = if x == none { "n/a" } else { str(calc.round(100 * x, digits: 1)) + "%" }
 #let fig(path, caption, width: 100%) = figure(image(path, width: width), caption: caption)

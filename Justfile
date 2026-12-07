@@ -68,10 +68,16 @@ clusters:
 strategies:
     @just _run make cluster_designs strategy_models figure_index
 
-# The two study figures (Figures/Chemometrics/03 Correlation): the whole project read at once, from the saved results
-# of both endpoints and the strategy scores, without fitting.
+# The three study figures (Figures/Chemometrics/03 Correlation): the whole project read at once, from the saved
+# results of both endpoints and the strategy scores, without fitting.
 study:
     @just _run make study_figures figure_index
+
+# What the protein-binding model carries over to retention: every method refitted on its own selected features plus
+# the transferred ones, scored on the same held-out rows. Reads both endpoints' saved models; refits nothing of
+# either endpoint's own results. Run it after the retention figures, which clear the folder it writes into.
+transfer:
+    @just _run make transfer figure_index
 
 # Reruns the retention models, figures and report (after changing settings in scripts/qsrr_model.py).
 model:

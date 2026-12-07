@@ -60,6 +60,7 @@ from chemometrics import CLUSTER_COLORS, SETS, SET_COLORS, STYLE, darker, shared
 from matplotlib.gridspec import GridSpec   # noqa: E402
 from matplotlib.lines import Line2D   # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
+from plots import headline   # noqa: E402
 from safetensors import safe_open   # noqa: E402
 from safetensors.numpy import load_file   # noqa: E402
 from scipy.stats import spearmanr   # noqa: E402
@@ -491,12 +492,12 @@ ax_g.grid(axis="x", color="0.93", lw=0.7, zorder=0)
 if not strategies:
     ax_g.text(0.5, 0.5, "strategy_models.json not built yet", transform=ax_g.transAxes, ha="center", va="center")
 
-fig.suptitle("From one unsupervised physicochemical atlas to validated, calibrated predictions of LC elution and "
-             "plasma protein binding", fontsize=19, weight="bold", y=0.965)
-fig.text(0.5, 0.925, f"{n_list:,} compounds clustered on properties alone; {n_lc} LC-measured on {n_methods} "
-         f"methods and {n_fu:,} with a measured fraction unbound train the models; {n_lc_library:,} and "
-         f"{n_fu_library:,} unmeasured compounds are predicted with a 95% conformal interval and a verdict of the "
-         "applicability domain", ha="center", fontsize=12.5, color="0.25")
+headline(fig, "From one unsupervised physicochemical atlas to validated, calibrated predictions of LC elution and "
+              "plasma protein binding",
+         f"{n_list:,} compounds clustered on properties alone; {n_lc} LC-measured on {n_methods} methods and "
+         f"{n_fu:,} with a measured fraction unbound train the models; {n_lc_library:,} and {n_fu_library:,} "
+         f"unmeasured compounds are predicted with a 95% conformal interval and a verdict of the applicability "
+         f"domain")
 rel = f"{FOLDER}/Study overview - one atlas, two endpoints.png"
 fig.savefig(ROOT / rel, bbox_inches="tight")
 plt.close(fig)
@@ -693,7 +694,7 @@ if convex is not None:
     # Panel A carries a four-line title here, which is taller than the three-line titles of the small panels, so the
     # axes start lower than in Figure 1 and the banner above them is split over two lines.
     grid = GridSpec(2, 5, figure=fig, width_ratios=[1.25, 1.25, 1, 1, 1], wspace=0.5, hspace=0.62,
-                    left=0.035, right=0.985, top=0.825, bottom=0.08)
+                    left=0.035, right=0.985, top=0.87, bottom=0.08)
     ax_a = fig.add_subplot(grid[:, :2])
     ax_b, ax_c, ax_d = (fig.add_subplot(grid[0, j]) for j in (2, 3, 4))
     ax_e, ax_f, ax_g = (fig.add_subplot(grid[1, j]) for j in (2, 3, 4))
@@ -925,16 +926,14 @@ if convex is not None:
         ax_g.text(0.5, 0.5, "no SHAP rows saved for these methods", transform=ax_g.transAxes, ha="center",
                   va="center")
 
-    fig.suptitle(f"The same study read on one method: the {convex['label']}"
-                 + (f" against the {twin['label']}" if twin is not None else ""),
-                 fontsize=19, weight="bold", y=0.975)
-    fig.text(0.5, 0.925, f"Figure 1 pools the {n_methods} methods, which averages the gradient shape away. Here the "
-             f"same measures are read on one method at a time: {convex['label']}, {convex['compounds']['train']} "
-             f"train, {convex['compounds']['validation']} validation and {convex['compounds']['test']} test compounds"
-             + (f",\nbeside the {twin['label']}, which shares its column, its length and its gradient time and "
+    headline(fig, f"The same study read on one method: the {convex['label']}"
+             + (f" against the {twin['label']}" if twin is not None else ""),
+             f"Figure 1 pools the {n_methods} methods, which averages the gradient shape away. Here the same "
+             f"measures are read on one method at a time: {convex['label']}, {convex['compounds']['train']} train, "
+             f"{convex['compounds']['validation']} validation and {convex['compounds']['test']} test compounds"
+             + (f", beside the {twin['label']}, which shares its column, its length and its gradient time and "
                 f"differs only in the shape of the gradient" if twin is not None else "")
-             + ". Nothing is refitted: every panel is read from the saved predictions of the run.",
-             ha="center", va="top", fontsize=12.5, color="0.25")
+             + ". Nothing is refitted: every panel is read from the saved predictions of the run.")
     rel = f"{FOLDER}/Study overview - one method, the gradient shape.png"
     fig.savefig(ROOT / rel, bbox_inches="tight")
     plt.close(fig)

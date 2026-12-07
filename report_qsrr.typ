@@ -122,3 +122,16 @@ the observed peak when its apex falls within that band.
       validation and test metrics.],
   )
 ]
+
+= Transfer from the protein-binding model
+
+#let scored = T.held_out_error.pairs().map(p => p.at(1).filter(r => r.delta_rmse != none)).flatten()
+#let lowered = scored.filter(r => r.delta_rmse < 0).len()
+
+#fig(T.figure, [The two endpoints are fitted separately and share only the cluster design. Each method's model is
+  refitted here on its own selected features plus the #T.transferred_features.len() transferred ones (the predicted
+  log10 fraction unbound, the eight cluster posteriors and the mixture confidence) and scored on the same held-out
+  rows: #lowered of #scored.len() set-method models reach a lower held-out RMSE with them.
+  #T.fitted_by_both_models of the LC compounds are also fitted by the protein-binding model, whose fitted value is
+  used for them and an out-of-sample prediction for the rest. Nothing either endpoint reports elsewhere in this
+  report is refitted.])
