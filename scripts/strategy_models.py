@@ -139,7 +139,7 @@ def draw_figures(summary):
             base = q.loc[POOLED, "test RMSE"]
             ax.set_title(f"{space_name} space\npooled model ({q.loc[POOLED, 'pooled best algorithm']}) "
                          f"on every test row: {base:.3f}", fontsize=12.5)
-            ax.set_xlabel("Held-out test RMSE on the rows the local models cover", fontsize=12)
+            ax.set_xlabel("Held-out test RMSE on the covered rows", fontsize=12)
             ax.grid(axis="x", color="0.93", zorder=0)
             finite = [v for v in local_v + pooled_v if v is not None]
             ax.set_xlim(0, 1.2 * max(finite) if finite else 1)

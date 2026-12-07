@@ -1,0 +1,135 @@
+Figures
+
+Every figure of the project, redrawn on every run. The cluster design is made once and shared by every endpoint, so the groups are the same wherever they appear.
+
+Chemometrics/      the shared chemometrics: sections numbered, blind to every measured endpoint
+            RT/, Protein-Binding/   one folder per endpoint, not numbered, so adding an endpoint renumbers nothing
+
+Chemometrics
+
+  01 Cluster design
+    The cluster design, shared by every endpoint and built without seeing any endpoint: the scree plot and property loadings; per cluster set how k was chosen (the k-means sweep's elbow and silhouette, and for t-SNE and UMAP the BIC of the Gaussian mixture that is their design, with the silhouette read in the descriptor space), the Ward dendrogram of the PCA design, and the median of each property inside each cluster; every clustering strategy under evaluation drawn in its own panel, the strategies aligned across the spaces, and each strategy scored on both endpoints.
+      Cluster alignment with the endpoints.png
+      PCA - clustering strategies.png
+      PCA - dendrogram.png
+      PCA - elbow and silhouette.png
+      PCA - properties by cluster.png
+      Protein-Binding - strategies on the endpoint.png
+      RT - strategies on the endpoint.png
+      Scree plot and property loadings.png
+      Tanimoto t-SNE - clustering strategies.png
+      Tanimoto t-SNE - elbow and silhouette and BIC.png
+      Tanimoto t-SNE - properties by cluster.png
+      UMAP - clustering strategies.png
+      UMAP - elbow and silhouette and BIC.png
+      UMAP - properties by cluster.png
+      t-SNE - clustering strategies.png
+      t-SNE - elbow and silhouette and BIC.png
+      t-SNE - properties by cluster.png
+
+  02 Model functions
+    Every step of the models written as an equation, with each symbol named.
+      Model functions.png
+
+  03 Correlation
+    How the physicochemical properties relate to each endpoint, and how the endpoints relate to each other; and the two study figures that read the whole project at once: the shared atlas with the gain over the baseline, the peak window, the extrapolation risk, the library coverage and the robustness; and the four geometries with the endpoint coupling, the algorithm progression and the interpolation-extrapolation gap.
+      Correlation heatmap - retention, protein binding and key properties.png
+      Property correlation with each endpoint.png
+      Protein binding against the conformer shape and its spread.png
+      Protein binding against the ionization properties.png
+      Protein binding against the physicochemical properties.png
+      Protein binding against the structural counts.png
+      Retention, BiP 150 mm, 20 min, linear gradient against the conformer shape and its spread.png
+      Retention, BiP 150 mm, 20 min, linear gradient against the ionization properties.png
+      Retention, BiP 150 mm, 20 min, linear gradient against the physicochemical properties.png
+      Retention, BiP 150 mm, 20 min, linear gradient against the structural counts.png
+      Study geometry - the spaces, coupling, progression, extrapolation.png
+      Study overview - one atlas, two endpoints.png
+      Study overview - one method, the gradient shape.png
+
+Endpoints
+
+  RT  -  Retention (normalized % organic at the peak apex, fraction of the gradient)
+    The approved four-algorithm grid (MLR, PLSR, SVR, RF) against train, validation and test; the six algorithms (GBM and the explicit equation beside them) and their consensus compared across the cluster sets; SHAP by cluster; each cluster set from cluster to prediction; the held-out test metric next to the positive and negative controls; the learning curves; and the training diagnostics. The cluster design itself is in Chemometrics/01 and is not redrawn here.
+      Across the sets/Controls and algorithms - % organic apex.png
+      Across the sets/Learning curves - % organic apex.png
+      Across the sets/Peak window acceptance.png
+      Across the sets/Validation by cluster set - % organic apex.png
+      PCA clusters/Each method/M01 BiP 150 mm, 20 min, linear gradient - 4 algorithms.png
+      PCA clusters/Each method/M01 BiP 150 mm, 20 min, linear gradient - SHAP.png
+      PCA clusters/Each method/M02 C18 100 mm, 20 min - 4 algorithms.png
+      PCA clusters/Each method/M02 C18 100 mm, 20 min - SHAP.png
+      PCA clusters/Each method/M03 BiP 100 mm, 20 min - 4 algorithms.png
+      PCA clusters/Each method/M03 BiP 100 mm, 20 min - SHAP.png
+      PCA clusters/Each method/M04 BiP 150 mm, 10 min - 4 algorithms.png
+      PCA clusters/Each method/M04 BiP 150 mm, 10 min - SHAP.png
+      PCA clusters/Each method/M05 C18 100 mm, 10 min - 4 algorithms.png
+      PCA clusters/Each method/M05 C18 100 mm, 10 min - SHAP.png
+      PCA clusters/Each method/M06 BiP 150 mm, 20 min, convex gradient - 4 algorithms.png
+      PCA clusters/Each method/M06 BiP 150 mm, 20 min, convex gradient - SHAP.png
+      PCA clusters/PCA - SHAP by cluster.png
+      PCA clusters/PCA clusters - % organic apex - 4 algorithms.png
+      PCA clusters/PCA clusters - % organic half-width - 4 algorithms.png
+      PCA clusters/PCA clusters - peak window.png
+      Tanimoto t-SNE clusters/Each method/M01 BiP 150 mm, 20 min, linear gradient - 4 algorithms.png
+      Tanimoto t-SNE clusters/Each method/M01 BiP 150 mm, 20 min, linear gradient - SHAP.png
+      Tanimoto t-SNE clusters/Each method/M02 C18 100 mm, 20 min - 4 algorithms.png
+      Tanimoto t-SNE clusters/Each method/M02 C18 100 mm, 20 min - SHAP.png
+      Tanimoto t-SNE clusters/Each method/M03 BiP 100 mm, 20 min - 4 algorithms.png
+      Tanimoto t-SNE clusters/Each method/M03 BiP 100 mm, 20 min - SHAP.png
+      Tanimoto t-SNE clusters/Each method/M04 BiP 150 mm, 10 min - 4 algorithms.png
+      Tanimoto t-SNE clusters/Each method/M04 BiP 150 mm, 10 min - SHAP.png
+      Tanimoto t-SNE clusters/Each method/M05 C18 100 mm, 10 min - 4 algorithms.png
+      Tanimoto t-SNE clusters/Each method/M05 C18 100 mm, 10 min - SHAP.png
+      Tanimoto t-SNE clusters/Each method/M06 BiP 150 mm, 20 min, convex gradient - 4 algorithms.png
+      Tanimoto t-SNE clusters/Each method/M06 BiP 150 mm, 20 min, convex gradient - SHAP.png
+      Tanimoto t-SNE clusters/Tanimoto t-SNE - SHAP by cluster.png
+      Tanimoto t-SNE clusters/Tanimoto t-SNE clusters - % organic apex - 4 algorithms.png
+      Tanimoto t-SNE clusters/Tanimoto t-SNE clusters - peak window.png
+      UMAP clusters/Each method/M01 BiP 150 mm, 20 min, linear gradient - 4 algorithms.png
+      UMAP clusters/Each method/M01 BiP 150 mm, 20 min, linear gradient - SHAP.png
+      UMAP clusters/Each method/M02 C18 100 mm, 20 min - 4 algorithms.png
+      UMAP clusters/Each method/M02 C18 100 mm, 20 min - SHAP.png
+      UMAP clusters/Each method/M03 BiP 100 mm, 20 min - 4 algorithms.png
+      UMAP clusters/Each method/M03 BiP 100 mm, 20 min - SHAP.png
+      UMAP clusters/Each method/M04 BiP 150 mm, 10 min - 4 algorithms.png
+      UMAP clusters/Each method/M04 BiP 150 mm, 10 min - SHAP.png
+      UMAP clusters/Each method/M05 C18 100 mm, 10 min - 4 algorithms.png
+      UMAP clusters/Each method/M05 C18 100 mm, 10 min - SHAP.png
+      UMAP clusters/Each method/M06 BiP 150 mm, 20 min, convex gradient - 4 algorithms.png
+      UMAP clusters/Each method/M06 BiP 150 mm, 20 min, convex gradient - SHAP.png
+      UMAP clusters/UMAP - SHAP by cluster.png
+      UMAP clusters/UMAP clusters - % organic apex - 4 algorithms.png
+      UMAP clusters/UMAP clusters - % organic half-width - 4 algorithms.png
+      UMAP clusters/UMAP clusters - peak window.png
+      t-SNE clusters/Each method/M01 BiP 150 mm, 20 min, linear gradient - 4 algorithms.png
+      t-SNE clusters/Each method/M01 BiP 150 mm, 20 min, linear gradient - SHAP.png
+      t-SNE clusters/Each method/M02 C18 100 mm, 20 min - 4 algorithms.png
+      t-SNE clusters/Each method/M02 C18 100 mm, 20 min - SHAP.png
+      t-SNE clusters/Each method/M03 BiP 100 mm, 20 min - 4 algorithms.png
+      t-SNE clusters/Each method/M03 BiP 100 mm, 20 min - SHAP.png
+      t-SNE clusters/Each method/M04 BiP 150 mm, 10 min - 4 algorithms.png
+      t-SNE clusters/Each method/M04 BiP 150 mm, 10 min - SHAP.png
+      t-SNE clusters/Each method/M05 C18 100 mm, 10 min - 4 algorithms.png
+      t-SNE clusters/Each method/M05 C18 100 mm, 10 min - SHAP.png
+      t-SNE clusters/Each method/M06 BiP 150 mm, 20 min, convex gradient - 4 algorithms.png
+      t-SNE clusters/Each method/M06 BiP 150 mm, 20 min, convex gradient - SHAP.png
+      t-SNE clusters/t-SNE - SHAP by cluster.png
+      t-SNE clusters/t-SNE clusters - % organic apex - 4 algorithms.png
+      t-SNE clusters/t-SNE clusters - % organic half-width - 4 algorithms.png
+      t-SNE clusters/t-SNE clusters - peak window.png
+
+  Protein-Binding  -  Protein binding (log10 fraction unbound, log10 units)
+    The approved four-algorithm grid (MLR, PLSR, SVR, RF) against train, validation and test; the six algorithms (GBM and the explicit equation beside them) and their consensus compared across the cluster sets; SHAP by cluster; each cluster set from cluster to prediction; the held-out test metric next to the positive and negative controls; the learning curves; and the training diagnostics. The cluster design itself is in Chemometrics/01 and is not redrawn here.
+      Controls and algorithms.png
+      Learning curves.png
+      PCA - 4 algorithms.png
+      PCA - SHAP by cluster.png
+      Tanimoto t-SNE - 4 algorithms.png
+      Tanimoto t-SNE - SHAP by cluster.png
+      Training diagnostics.png
+      UMAP - 4 algorithms.png
+      UMAP - SHAP by cluster.png
+      Validation by cluster set.png
+      t-SNE - 4 algorithms.png
+      t-SNE - SHAP by cluster.png

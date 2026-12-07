@@ -154,7 +154,9 @@ def fit_task(s, algorithm):
         if n_groups >= 4 else []
     n_fit = min(len(fit) for fit, _ in folds) if folds else len(tr)
     settings = grid(algorithm, len(cols), n_fit)
-    if folds and len(settings) > 1:
+    # The folds run for every algorithm, a one-setting grid included: its out-of-fold predictions are what the
+    # consensus weights are fitted on and what q2 and the Williams plot read.
+    if folds:
         scores = []
         for n_, p in enumerate(settings, 1):
             oof = np.empty(len(tr))
@@ -472,8 +474,9 @@ for s in SETS:
         consensus_new.astype(np.float32)
     q2_members = [e["q2"] for e in algorithms if e["q2"] is not None]
     consensus_q2 = float(np.median(q2_members)) if q2_members else None
-    algorithms.append({"name": "Consensus", "params": {"members": list(GRIDS),
-                                                       "weights": {a: round(float(w), 4) for a, w in zip(GRIDS, weights)}},
+    algorithms.append({"name": "Consensus",
+                       "params": {"members": list(GRIDS),
+                                  "weights": {a: round(float(w), 4) for a, w in zip(GRIDS, weights)}},
                        "cv_rmse": None, "folds": None,
                        "cross_validation": "non-negative least-squares weights of the algorithms above, fitted on "
                                            "their out-of-fold predictions of the train compounds",

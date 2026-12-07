@@ -142,7 +142,7 @@ test rows were read once, for these tables.
 ]
 #for (endpoint, groups) in C.at("scatter", default: (:)) [
   #for (group, path) in groups [
-    #fig(path, [#endpoint.slice(0, 1).upper()#endpoint.slice(1) against the #group, colored by PCA cluster, with
+    #fig(path, [#upper(endpoint.slice(0, 1))#endpoint.slice(1) against the #group, colored by PCA cluster, with
       the rank correlation and the number of compounds in each panel.])
   ]
 ]
@@ -335,7 +335,7 @@ the observed peak when its apex falls within that band.
     pooled RMSE on the covered test rows alone.],
 )
 
-= The study in two figures
+= The study in three figures
 #if at(S, "overview") != none [
   #fig(S.overview, [The study overview: the physicochemical atlas with the clusters; the held-out test RMSE of
     the best model of each space as a share of the five-property baseline, both endpoints; the peak window scores;
@@ -347,6 +347,14 @@ the observed peak when its apex falls within that band.
   #fig(S.geometry, [The geometry of the spaces: each space colored by its design's clusters with the LC-measured
     compounds ringed; the two endpoints on the compounds that have both; the progression of the algorithms across
     the spaces; interpolation against extrapolation, both endpoints.])
+]
+#if at(S, "method_overview") != none [
+  #fig(S.method_overview, [The same study read on one method: the convex-gradient method beside the method that
+    shares its column, its length and its gradient time and differs only in the shape of the gradient. The
+    compounds the method reaches on the atlas; every algorithm on the method's own held-out rows against that
+    method's five-property baseline; the peak window; within-cluster against leave-one-cluster-out q#super[2]; the
+    share of the unmeasured library inside the method's applicability domain; the real q#super[2] against the best
+    scrambled-label q#super[2]; and the descriptors that move the predicted apex most on each method.])
 ]
 
 #heading(numbering: none)[Appendix: every method, every cluster set]

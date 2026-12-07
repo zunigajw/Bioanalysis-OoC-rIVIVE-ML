@@ -272,13 +272,14 @@ for ax, chunk in zip(np.atleast_1d(axes), chunks):
     ax.set_yticklabels(names_, fontsize=11.5)
     ax.set_ylim(-0.6, len(names_) - 0.4 + 0.5)
     ax.set_xlim(-1, 1)
-    ax.set_xlabel("Spearman rank correlation with the endpoint", fontsize=12.5)
     ax.grid(axis="x", color="0.93", lw=0.8, zorder=0)
+# One x label under the row, not one per column: repeated, the last ran off the right-hand edge of the page.
+fig.supxlabel("Spearman rank correlation with the endpoint", fontsize=13, y=0.055)
 handles, names_ = np.atleast_1d(axes)[0].get_legend_handles_labels()
 fig.legend(handles, names_, loc="lower center", ncol=4, frameon=False, fontsize=12, bbox_to_anchor=(0.5, 0.0))
 fig.suptitle("Which properties move with protein binding, and which move with retention on each method",
              fontsize=17, weight="bold")
-fig.tight_layout(rect=(0, 0.07, 1, 0.965), w_pad=2.5)
+fig.tight_layout(rect=(0, 0.095, 0.995, 0.965), w_pad=2.5)
 catalogue["bars"] = save(fig, "Property correlation with each endpoint")
 
 (OUT / "figures_correlation.json").write_text(json.dumps(catalogue, indent=1, sort_keys=True))

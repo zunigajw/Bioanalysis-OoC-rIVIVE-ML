@@ -1,4 +1,4 @@
-"""The two study figures: the whole project read at once -> "Figures/Chemometrics/03 Correlation".
+"""The three study figures: the whole project read at once -> "Figures/Chemometrics/03 Correlation".
 
 Everything else in Figures shows one endpoint, one set or one step. These two read the saved results of both
 endpoints, the cluster design and the strategy scores together, so the significance of the study is on one page:
@@ -27,6 +27,15 @@ endpoints, the cluster design and the strategy scores together, so the significa
                          q2, both endpoints, every space.
                    The panels are lettered in that order, so the bottom row's letters follow however many spaces
                    there are.
+  Study overview   the same seven measures read on a single LC method instead of pooled over the six: the
+  (one method)     convex-gradient method beside the method that shares its column, its length and its gradient
+                   time and differs only in the shape of the gradient, so each panel answers one question - what
+                   does the gradient shape change? A is what the method reaches on the atlas, B every algorithm on
+                   the method's own held-out rows against that method's five-property baseline, C the peak window,
+                   D within-cluster against leave-one-cluster-out q2, E the share of the unmeasured library inside
+                   the method's domain, F y-randomization, G the descriptors that move the predicted apex most on
+                   each method. Nothing is refitted: it is read from the saved per-row predictions, the per-row
+                   SHAP and the per-method results of the run.
 
 Every number is read from output/results.json, output/fu_results.json, output/strategy_models.json and the saved
 tensors; nothing is typed in. Where results.json carries no window scores they are computed from the saved
@@ -111,7 +120,8 @@ f_sets = {s: load_file(OUT / f"fu_{s}.safetensors") for s in SETS}
 fmeta = meta_of(OUT / "fu_pca.safetensors")
 q_comp, f_comp = load_file(OUT / "qsrr_compounds.safetensors"), load_file(OUT / "fu_compounds.safetensors")
 q_pred = load_file(OUT / "qsrr_predictions.safetensors")
-q_pred_targets = meta_of(OUT / "qsrr_predictions.safetensors")["targets"]
+pmeta = meta_of(OUT / "qsrr_predictions.safetensors")
+q_pred_targets = pmeta["targets"]
 
 ids = design["compound_id"]
 index = {int(c): i for i, c in enumerate(ids)}
@@ -249,8 +259,10 @@ def space_panel(ax, s, letter, size=5):
         where = "in the embedding"
     else:
         where = "in the descriptor space"
-    ax.set_title(f"{letter}. {SETS[s]} space: {clustering_of[s]}, k = {k_of[s]}\n"
-                 f"silhouette {where} = {num(sil):.2f}", loc="left", fontsize=13, weight="bold")
+    # Three short lines, not one long one: "Gaussian mixture (full covariance), k by BIC" on a single line was wider
+    # than its panel and ran into the next panel's title.
+    ax.set_title(f"{letter}. {SETS[s]} space, k = {k_of[s]}\n{clustering_of[s]}\n"
+                 f"silhouette {where} = {num(sil):.2f}", loc="left", fontsize=11.5, weight="bold")
     if s == "pca":
         # The short form here (the loadings are spelled out on the atlas): the full label ran off the figure.
         ax.set_xlabel(loading_label("PC1", dmeta["pca_explained"][0]).split(":")[0], fontsize=12)
@@ -265,6 +277,12 @@ def space_panel(ax, s, letter, size=5):
         ax.set_xlabel(f"t-SNE 1 on Morgan bits, Jaccard (perplexity {dmeta['tanimoto'].get('perplexity')})")
         ax.set_ylabel("t-SNE 2")
     ax.grid(color="0.93", lw=0.7, zorder=0)
+
+
+def set_tick(s):
+    """A cluster set's name as an axis tick. On an axis of four sets "Tanimoto t-SNE" is wider than its share, so it
+    is split over two lines and its neighbour is left alone."""
+    return SETS[s].replace("Tanimoto t-SNE", "Tanimoto\nt-SNE") + "\nclusters"
 
 
 def bar_label(ax, x, y, text, dy=0.01, fontsize=10, color="0.2"):
@@ -358,16 +376,16 @@ for n_, s in enumerate(SETS):
     bar_label(ax_c, n_ + width / 2, it, f"{it:.0%}", fontsize=10)
     # The miss is one line per set above both bars: on bars this short, a label per bar met its neighbour.
     if np.isfinite(miss):
-        ax_c.text(n_, np.nanmax([iv, it, 0.0]) + 0.1, f"median miss\n{miss:.0f} half-widths", ha="center",
-                  va="bottom", fontsize=9.5, color="0.2")
+        ax_c.text(n_, np.nanmax([iv, it, 0.0]) + 0.1, f"miss\n{miss:.0f}", ha="center", va="bottom", fontsize=9.5,
+                  color="0.2")
 ax_c.set_xticks(range(len(SETS)))
-ax_c.set_xticklabels([f"{SETS[s]}\nclusters" for s in SETS])
+ax_c.set_xticklabels([set_tick(s) for s in SETS], fontsize=11)
 ax_c.set_ylim(0, 1.18)
 ax_c.set_ylabel("Predicted apex inside the observed peak")
 ax_c.set_title("C. The peak window: a prediction is right\nwhen its apex falls inside the observed\npeak "
                "(apex ± half-width)", loc="left", fontsize=12, weight="bold")
 ax_c.legend(handles=[Patch(fc="0.6", alpha=0.55, label="validation rows"), Patch(fc="0.3", label="test rows"),
-                     Line2D([], [], ls="", label="miss = median |apex shift| of the test rows")],
+                     Line2D([], [], ls="", label="miss = median |apex shift| of the test\nrows, in half-widths")],
             loc="upper right", fontsize=10, frameon=False)
 ax_c.grid(axis="y", color="0.93", lw=0.7, zorder=0)
 
@@ -387,7 +405,7 @@ for n_, s in enumerate(SETS):
                 ax_d.text(xb, vb + 0.01, f"{vb:.2f}", ha="center", va="bottom", fontsize=8.5, color="0.2",
                           rotation=90)
 ax_d.set_xticks(range(len(SETS)))
-ax_d.set_xticklabels([f"{SETS[s]}\nclusters" for s in SETS])
+ax_d.set_xticklabels([set_tick(s) for s in SETS], fontsize=11)
 ax_d.axhline(0, color="0.35", lw=1.0, zorder=2)
 ax_d.set_ylim(min(0.0, ax_d.get_ylim()[0]), 1.5 * ax_d.get_ylim()[1])   # headroom: the legend above the labels
 ax_d.set_ylabel("Cross-validated q²")
@@ -413,7 +431,7 @@ for n_, s in enumerate(SETS):
             ax_e.plot([x0 - width / 2, x0 + width / 2], [vi, vi], color="black", lw=1.6, zorder=4)
         bar_label(ax_e, x0, v, f"{v:.0%}", fontsize=10)
 ax_e.set_xticks(range(len(SETS)))
-ax_e.set_xticklabels([f"{SETS[s]}\nclusters" for s in SETS])
+ax_e.set_xticklabels([set_tick(s) for s in SETS], fontsize=11)
 ax_e.set_ylim(0, 1.5)   # headroom: the legend sits above the bars and the Insubria lines, not on them
 ax_e.set_ylabel("Share of library predictions inside the domain")
 ax_e.set_title(f"E. The unmeasured library inside the\napplicability domain ({n_lc_library:,} compounds ×\n"
@@ -435,7 +453,7 @@ for n_, s in enumerate(SETS):
             ax_f.plot([x0 - width / 2, x0 + width / 2], [scrambled, scrambled], color="black", lw=1.8, zorder=4)
         bar_label(ax_f, x0, real, f"{real:.2f}", fontsize=10)
 ax_f.set_xticks(range(len(SETS)))
-ax_f.set_xticklabels([f"{SETS[s]}\nclusters" for s in SETS])
+ax_f.set_xticklabels([set_tick(s) for s in SETS], fontsize=11)
 ax_f.axhline(0, color="0.35", lw=1.0, zorder=2)
 ax_f.set_ylim(ax_f.get_ylim()[0], 1.5 * ax_f.get_ylim()[1])   # headroom: the legend above the labels
 ax_f.set_ylabel("q² (bars: true labels;\nline: the best scrambled run)")
@@ -612,6 +630,317 @@ fig.savefig(ROOT / rel, bbox_inches="tight")
 plt.close(fig)
 catalogue["geometry"] = rel
 
+# =====================================================================================================================
+# Figure 3: the same study read on one method - the convex gradient against the method it differs from only there
+# =====================================================================================================================
+# Every panel of Figure 1 pools the six methods, so the gradient shape is averaged away. This figure repeats the
+# reading on a single method and sets it beside the method that shares its column, its length and its gradient time
+# and differs only in the shape of the gradient, so each measure answers one question: what does the shape change?
+# Nothing is refitted: every panel is read from the saved per-row predictions, the per-row SHAP and the per-method
+# results of the run.
+convex = next((p for p in rt["sets"]["pca"]["per_method"] if "convex" in p["label"].lower()), None)
+twin = None
+if convex is not None:
+    want = convex["label"].lower().replace("convex", "linear")
+    twin = next((p for p in rt["sets"]["pca"]["per_method"]
+                 if p["label"].lower() == want and p["method_id"] != convex["method_id"]), None)
+
+if convex is not None:
+    pair = [p for p in (convex, twin) if p is not None]
+    # The convex method keeps one color across every panel; its twin keeps the other. Neither is a cluster color.
+    METHOD_COLORS = {convex["method_id"]: "#7D3C98"}
+    if twin is not None:
+        METHOD_COLORS[twin["method_id"]] = "#1F6FB2"
+    HELD = ("validation", "test")
+    ALGOS = [a for a in pmeta["algorithms"]]
+    t_index = qmeta["targets"]
+
+    def rows_of(s, method_id, splits=HELD):
+        """The rows of one method on one split of one space."""
+        want_codes = [qmeta["split_codes"][n] for n in splits]
+        return (q_sets[s]["method_id"] == method_id) & np.isin(q_sets[s]["split"], want_codes)
+
+    def observed(s):
+        return q_sets[s]["y"][:, t_index.index(PRIMARY)].astype(float)
+
+    def half_of(s):
+        y = q_sets[s]["y"].astype(float)
+        if HALF_WIDTH in t_index:
+            return y[:, t_index.index(HALF_WIDTH)]
+        return (y[:, t_index.index(END)] - y[:, t_index.index(START)]) / 2
+
+    def r2_on(pred, obs, mask):
+        m = mask & np.isfinite(pred) & np.isfinite(obs)
+        if int(m.sum()) < 3:
+            return np.nan
+        resid = float(np.sum((obs[m] - pred[m]) ** 2))
+        total = float(np.sum((obs[m] - obs[m].mean()) ** 2))
+        return float(1 - resid / total) if total > 0 else np.nan
+
+    def entry_of(s, method_id):
+        """The saved result of one method in one space, for the apex target."""
+        for p in rt["sets"][s]["per_method"]:
+            if int(p["method_id"]) == method_id:
+                return p["targets"].get(PRIMARY)
+        return None
+
+    def method_tick(p):
+        """A method's label as a tick: the gradient shape onto its own line, so two ticks never meet."""
+        return p["label"].replace(", convex gradient", "\nconvex gradient").replace(", linear gradient",
+                                                                                    "\nlinear gradient")
+
+    fig = plt.figure(figsize=(27, 12))
+    # Panel A carries a four-line title here, which is taller than the three-line titles of the small panels, so the
+    # axes start lower than in Figure 1 and the banner above them is split over two lines.
+    grid = GridSpec(2, 5, figure=fig, width_ratios=[1.25, 1.25, 1, 1, 1], wspace=0.5, hspace=0.62,
+                    left=0.035, right=0.985, top=0.825, bottom=0.08)
+    ax_a = fig.add_subplot(grid[:, :2])
+    ax_b, ax_c, ax_d = (fig.add_subplot(grid[0, j]) for j in (2, 3, 4))
+    ax_e, ax_f, ax_g = (fig.add_subplot(grid[1, j]) for j in (2, 3, 4))
+
+    # ---- A: what this method measured, on the shared atlas ----------------------------------------------------------
+    on_method = {}
+    for p in pair:
+        seen = np.zeros(len(ids), dtype=bool)
+        cids = q_sets["pca"]["compound_id"][q_sets["pca"]["method_id"] == p["method_id"]]
+        seen[[index[int(c)] for c in np.unique(cids) if int(c) in index]] = True
+        on_method[p["method_id"]] = seen
+    conv_seen = on_method[convex["method_id"]]
+    ax_a.scatter(xy[:, 0], xy[:, 1], s=7, c="0.86", linewidths=0, zorder=1)
+    for c in sorted(clusters, key=lambda c: -int(np.sum(cl == c))):
+        m = (cl == c) & conv_seen
+        ax_a.scatter(xy[m, 0], xy[m, 1], s=46, c=[CLUSTER_COLORS[c - 1]], alpha=0.9,
+                     edgecolors=[darker(CLUSTER_COLORS[c - 1])], linewidths=0.7, zorder=3)
+    if twin is not None:
+        both_seen = conv_seen & on_method[twin["method_id"]]
+        ax_a.scatter(xy[both_seen, 0], xy[both_seen, 1], s=120, facecolors="none", edgecolors="black", linewidths=1.0,
+                     zorder=4)
+    ax_a.set_xlabel(loading_label("PC1", dmeta["pca_explained"][0]))
+    ax_a.set_ylabel(loading_label("PC2", dmeta["pca_explained"][1]))
+    n_conv = int(conv_seen.sum())
+    n_both = int((conv_seen & on_method[twin["method_id"]]).sum()) if twin is not None else 0
+    # Four short lines, not two long ones: the one-line form was wider than panel A and ran into panel B's title.
+    ax_a.set_title("A. What one method reaches on the shared atlas\n"
+                   f"{n_conv} of the {n_lc} LC-measured compounds ({n_conv / n_lc:.0%}, {n_conv / n_list:.1%} of the "
+                   f"{n_list:,}-compound atlas)\nwere run on the {convex['label']}; grey = not run on it"
+                   + (f"\nringed = also run on the {twin['label']} (n = {n_both})" if twin is not None else ""),
+                   loc="left", fontsize=13, weight="bold")
+    ax_a.grid(color="0.93", lw=0.7, zorder=0)
+    handles_a = [Line2D([], [], ls="", marker="o", mfc=CLUSTER_COLORS[c - 1], mec=darker(CLUSTER_COLORS[c - 1]), ms=8,
+                        label=f"C{c}: {regime(c, cl, z, properties)} "
+                              f"({int(((cl == c) & conv_seen).sum())} of {int((cl == c).sum()):,} run)")
+                 for c in clusters]
+    if twin is not None:
+        handles_a.append(Line2D([], [], ls="", marker="o", mfc="none", mec="black", mew=1.0, ms=9,
+                                label=f"also run on the {twin['label']} (n = {n_both})"))
+    ax_a.legend(handles=handles_a, loc="lower left", fontsize=10, ncol=1, frameon=True, framealpha=0.92)
+
+    # ---- B: every algorithm, one method against the other -----------------------------------------------------------
+    obs_pca = observed("pca")
+    width = 0.8 / max(len(pair), 1)
+    for j, p in enumerate(pair):
+        mask = rows_of("pca", p["method_id"])
+        values = [r2_on(q_pred[f"pca.0.{a}"].astype(float), obs_pca, mask) for a in ALGOS]
+        base = r2_on(q_pred["pca.0.control.five properties"].astype(float), obs_pca, mask)
+        offset = (j - (len(pair) - 1) / 2) * width
+        colour = METHOD_COLORS[p["method_id"]]
+        ax_b.bar(np.arange(len(ALGOS)) + offset, values, width, color=colour, edgecolor=darker(colour), lw=0.8,
+                 zorder=3, label=f"{method_tick(p)} (n = {int(mask.sum())})")
+        if np.isfinite(base):
+            ax_b.axhline(base, color=colour, ls="--", lw=1.2, zorder=2)
+    ax_b.set_xticks(range(len(ALGOS)))
+    # The algorithm names are long next to each other at this width, so they lean and anchor on their right end.
+    ax_b.set_xticklabels(ALGOS, fontsize=10, rotation=30, ha="right", rotation_mode="anchor")
+    ax_b.axhline(0, color="0.35", lw=1.0, zorder=2)
+    ax_b.set_ylabel("R² on the held-out rows\n(validation and test)")
+    ax_b.set_ylim(ax_b.get_ylim()[0], 1.55 * max(ax_b.get_ylim()[1], 0.1))   # headroom for the legend
+    ax_b.set_title("B. Every algorithm on one method's own\nheld-out rows (dashed = that method's\nfive-property "
+                   "baseline)", loc="left", fontsize=12, weight="bold")
+    ax_b.legend(fontsize=9.5, frameon=False, loc="upper left")
+    ax_b.grid(axis="y", color="0.93", lw=0.7, zorder=0)
+
+    # ---- C: the peak window, method by method -----------------------------------------------------------------------
+    width = 0.8 / max(len(pair), 1)
+    miss_by_set = {s: [] for s in SETS}
+    for j, p in enumerate(pair):
+        colour = METHOD_COLORS[p["method_id"]]
+        inside, misses = [], []
+        for s in SETS:
+            obs_s, half_s, pred_s = observed(s), half_of(s), q_pred[f"{s}.0.best"].astype(float)
+            m = (rows_of(s, p["method_id"]) & np.isfinite(pred_s) & np.isfinite(obs_s) & np.isfinite(half_s)
+                 & (half_s > 0))
+            if not m.any():
+                inside.append(np.nan)
+                misses.append(np.nan)
+                continue
+            shift = np.abs(pred_s[m] - obs_s[m]) / half_s[m]
+            inside.append(float(np.mean(shift <= 1)))
+            misses.append(float(np.median(shift)))
+        offset = (j - (len(pair) - 1) / 2) * width
+        ax_c.bar(np.arange(len(SETS)) + offset, inside, width, color=colour, edgecolor=darker(colour), lw=0.8,
+                 zorder=3, label=method_tick(p))
+        for n_, (s, v, miss) in enumerate(zip(SETS, inside, misses)):
+            if np.isfinite(v):
+                ax_c.text(n_ + offset, v + 0.01, f"{v:.0%}", ha="center", va="bottom", fontsize=9, color="0.2")
+            if np.isfinite(miss):
+                miss_by_set[s].append((colour, miss))
+    # The bars are near zero on every method, so the median shift carries the panel: one line per set above the
+    # bars, colored by method, rather than a label per bar that would sit on its neighbour.
+    for n_, s in enumerate(SETS):
+        for k, (colour, miss) in enumerate(miss_by_set[s]):
+            ax_c.text(n_, 0.22 + 0.085 * (len(miss_by_set[s]) - 1 - k), f"miss {miss:.0f}", ha="center", va="bottom",
+                      fontsize=9.5, color=colour, weight="bold")
+    ax_c.set_xticks(range(len(SETS)))
+    ax_c.set_xticklabels([set_tick(s) for s in SETS], fontsize=11)
+    ax_c.set_ylim(0, 1.0)
+    ax_c.set_ylabel("Predicted apex inside the observed peak")
+    ax_c.set_title("C. The peak window on one method's rows:\nthe apex inside the observed peak\n(apex ± half-width)",
+                   loc="left", fontsize=12, weight="bold")
+    ax_c.legend(handles=[Patch(fc=METHOD_COLORS[p["method_id"]], label=method_tick(p)) for p in pair]
+                + [Line2D([], [], ls="", label="miss = median |apex shift| of the\nheld-out rows, in half-widths")],
+                fontsize=9.5, frameon=False, loc="upper left")
+    ax_c.grid(axis="y", color="0.93", lw=0.7, zorder=0)
+
+    # ---- D: extrapolation risk, method by method --------------------------------------------------------------------
+    width = 0.8 / (2 * max(len(pair), 1))
+    for j, p in enumerate(pair):
+        colour = METHOD_COLORS[p["method_id"]]
+        for n_, s in enumerate(SETS):
+            e = entry_of(s, p["method_id"])
+            loco = (e or {}).get("loco", {}).get((e or {}).get("best_algorithm"), {}) if e else {}
+            inter, extra = num(loco.get("q2_stratified")), num(loco.get("q2_loco"))
+            x0 = n_ + (j - (len(pair) - 1) / 2) * 2 * width
+            ax_d.bar(x0 - width / 2, inter, width, color=colour, edgecolor=darker(colour), lw=0.8, zorder=3)
+            ax_d.bar(x0 + width / 2, extra, width, color=colour, alpha=0.45, hatch="//", edgecolor=darker(colour),
+                     lw=0.8, zorder=3)
+            for xb, vb in ((x0 - width / 2, inter), (x0 + width / 2, extra)):
+                if np.isfinite(vb):
+                    ax_d.text(xb, vb + 0.01, f"{vb:.2f}", ha="center", va="bottom", fontsize=8, color="0.2",
+                              rotation=90)
+    ax_d.set_xticks(range(len(SETS)))
+    ax_d.set_xticklabels([set_tick(s) for s in SETS], fontsize=11)
+    ax_d.axhline(0, color="0.35", lw=1.0, zorder=2)
+    ax_d.set_ylim(min(0.0, ax_d.get_ylim()[0]), 1.7 * max(ax_d.get_ylim()[1], 0.1))
+    ax_d.set_ylabel("Cross-validated q²")
+    ax_d.set_title("D. Extrapolation risk on one method:\nwithin-cluster q² (solid) against\nleave-one-cluster-out "
+                   "q² (hatched)", loc="left", fontsize=12, weight="bold")
+    ax_d.legend(handles=[Patch(fc=METHOD_COLORS[p["method_id"]], label=method_tick(p)) for p in pair]
+                + [Patch(fc="0.75", hatch="//", label="leave one cluster out")], loc="upper left", fontsize=9.5,
+                frameon=False)
+    ax_d.grid(axis="y", color="0.93", lw=0.7, zorder=0)
+
+    # ---- E: the unmeasured library this method can reach -------------------------------------------------------------
+    width = 0.8 / max(len(pair), 1)
+    for j, p in enumerate(pair):
+        colour = METHOD_COLORS[p["method_id"]]
+        values = []
+        for s in SETS:
+            e = entry_of(s, p["method_id"]) or {}
+            values.append(num((e.get("applicability", {}).get("prediction_group") or {}).get("fraction_inside")))
+        offset = (j - (len(pair) - 1) / 2) * width
+        ax_e.bar(np.arange(len(SETS)) + offset, values, width, color=colour, edgecolor=darker(colour), lw=0.8,
+                 zorder=3, label=method_tick(p))
+        for n_, v in enumerate(values):
+            if np.isfinite(v):
+                ax_e.text(n_ + offset, v + 0.015, f"{v:.0%}", ha="center", va="bottom", fontsize=9, color="0.2",
+                          rotation=90)
+    ax_e.set_xticks(range(len(SETS)))
+    ax_e.set_xticklabels([set_tick(s) for s in SETS], fontsize=11)
+    ax_e.set_ylim(0, 1.45)
+    ax_e.set_ylabel("Share of library predictions inside the domain")
+    ax_e.set_title(f"E. The {n_lc_library:,} unmeasured compounds\ninside this method's applicability\ndomain",
+                   loc="left", fontsize=12, weight="bold")
+    ax_e.legend(fontsize=9.5, frameon=False, loc="upper left")
+    ax_e.grid(axis="y", color="0.93", lw=0.7, zorder=0)
+
+    # ---- F: robustness, method by method ------------------------------------------------------------------------------
+    width = 0.8 / max(len(pair), 1)
+    for j, p in enumerate(pair):
+        colour = METHOD_COLORS[p["method_id"]]
+        offset = (j - (len(pair) - 1) / 2) * width
+        for n_, s in enumerate(SETS):
+            e = entry_of(s, p["method_id"]) or {}
+            y_rand = e.get("y_randomization", {}) or {}
+            real, scrambled = num(y_rand.get("q2")), num(y_rand.get("scrambled_max"))
+            ax_f.bar(n_ + offset, real, width, color=colour, edgecolor=darker(colour), lw=0.8, zorder=3,
+                     label=method_tick(p) if n_ == 0 else None)
+            if np.isfinite(scrambled):
+                ax_f.plot([n_ + offset - width / 2, n_ + offset + width / 2], [scrambled, scrambled], color="black",
+                          lw=1.8, zorder=4)
+            if np.isfinite(real):
+                ax_f.text(n_ + offset, real + 0.01, f"{real:.2f}", ha="center", va="bottom", fontsize=9, color="0.2",
+                          rotation=90)
+    ax_f.set_xticks(range(len(SETS)))
+    ax_f.set_xticklabels([set_tick(s) for s in SETS], fontsize=11)
+    ax_f.axhline(0, color="0.35", lw=1.0, zorder=2)
+    # Headroom for the legend: the scrambled-label line pulls the floor far below the bars, so the legend needs more
+    # room above them here than in the other panels or it sits on the bar labels.
+    ax_f.set_ylim(min(0.0, ax_f.get_ylim()[0]), 2.4 * max(ax_f.get_ylim()[1], 0.1))
+    ax_f.set_ylabel("q² (bars: true labels;\nline: the best scrambled run)")
+    ax_f.set_title("F. Robustness on one method: the real q²\nagainst the best q² reached with\nscrambled labels",
+                   loc="left", fontsize=12, weight="bold")
+    ax_f.legend(fontsize=9.5, frameon=False, loc="upper left")
+    ax_f.grid(axis="y", color="0.93", lw=0.7, zorder=0)
+
+    # ---- G: what the model reads differently on this method ----------------------------------------------------------
+    shap_rows = q_pred["pca.shap"].astype(float)
+    features = qmeta["features"]
+    shap_mean = {}
+    for p in pair:
+        m = q_sets["pca"]["method_id"] == p["method_id"]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            shap_mean[p["method_id"]] = np.nanmean(np.abs(shap_rows[m]), axis=0) if m.any() else np.full(
+                len(features), np.nan)
+    top = []
+    for p in pair:
+        v = shap_mean[p["method_id"]]
+        order = np.argsort(np.where(np.isfinite(v), -v, 0.0))
+        top += [int(i) for i in order[:6] if np.isfinite(v[i]) and v[i] > 0]
+    seen_f, keep = set(), []
+    for i in top:
+        if i not in seen_f:
+            seen_f.add(i)
+            keep.append(i)
+    keep = sorted(keep, key=lambda i: -num(shap_mean[convex["method_id"]][i]))
+    ypos = np.arange(len(keep))[::-1]
+    height = 0.8 / max(len(pair), 1)
+    for j, p in enumerate(pair):
+        colour = METHOD_COLORS[p["method_id"]]
+        offset = (j - (len(pair) - 1) / 2) * height
+        ax_g.barh(ypos + offset, [num(shap_mean[p["method_id"]][i]) for i in keep], height, color=colour,
+                  edgecolor=darker(colour), lw=0.8, zorder=3, label=method_tick(p))
+    ax_g.set_yticks(ypos)
+    # The descriptor names are long: they are wrapped at the last space before 34 characters so none crosses the panel.
+    ax_g.set_yticklabels([features[i] if len(features[i]) <= 34
+                          else features[i][:features[i][:34].rfind(" ")] + "\n" + features[i][
+                              features[i][:34].rfind(" ") + 1:] for i in keep], fontsize=9)
+    ax_g.set_xlabel("Mean |SHAP| over the method's rows\n(normalized % organic, best algorithm of the method)",
+                    fontsize=11)
+    ax_g.set_title("G. What the model reads on each method:\nthe descriptors that move the predicted\napex most",
+                   loc="left", fontsize=12, weight="bold")
+    ax_g.legend(fontsize=9.5, frameon=False, loc="lower right")
+    ax_g.grid(axis="x", color="0.93", lw=0.7, zorder=0)
+    if not keep:
+        ax_g.text(0.5, 0.5, "no SHAP rows saved for these methods", transform=ax_g.transAxes, ha="center",
+                  va="center")
+
+    fig.suptitle(f"The same study read on one method: the {convex['label']}"
+                 + (f" against the {twin['label']}" if twin is not None else ""),
+                 fontsize=19, weight="bold", y=0.975)
+    fig.text(0.5, 0.925, f"Figure 1 pools the {n_methods} methods, which averages the gradient shape away. Here the "
+             f"same measures are read on one method at a time: {convex['label']}, {convex['compounds']['train']} "
+             f"train, {convex['compounds']['validation']} validation and {convex['compounds']['test']} test compounds"
+             + (f",\nbeside the {twin['label']}, which shares its column, its length and its gradient time and "
+                f"differs only in the shape of the gradient" if twin is not None else "")
+             + ". Nothing is refitted: every panel is read from the saved predictions of the run.",
+             ha="center", va="top", fontsize=12.5, color="0.25")
+    rel = f"{FOLDER}/Study overview - one method, the gradient shape.png"
+    fig.savefig(ROOT / rel, bbox_inches="tight")
+    plt.close(fig)
+    catalogue["method_overview"] = rel
+
 (OUT / "figures_study.json").write_text(json.dumps(catalogue, indent=1, sort_keys=True))
-print(f"study_figures: 2 figures -> {FOLDER} (figures_study.json); atlas {n_list:,} compounds, {n_lc} LC-measured, "
-      f"{n_fu:,} fu-measured; coupling on {len(both)} compounds")
+print(f"study_figures: {len(catalogue)} figures -> {FOLDER} (figures_study.json); atlas {n_list:,} compounds, "
+      f"{n_lc} LC-measured, {n_fu:,} fu-measured; coupling on {len(both)} compounds"
+      + (f"; one-method overview on {convex['label']}" if convex is not None else ""))

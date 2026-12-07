@@ -45,6 +45,7 @@ from chemometrics import (ALGORITHMS, QSRR_ALGORITHMS, ALGORITHM_COLORS, CLUSTER
 from joblib import Parallel, delayed   # noqa: E402
 from matplotlib.cm import ScalarMappable   # noqa: E402
 from matplotlib.lines import Line2D   # noqa: E402
+from matplotlib.ticker import MaxNLocator   # noqa: E402
 from plots import GRID_SUFFIX, algorithm_grid, clear_but_grids, method_file_name   # noqa: E402
 from safetensors import safe_open   # noqa: E402
 from safetensors.numpy import load_file   # noqa: E402
@@ -201,11 +202,12 @@ def window_row(path, title, s, p_apex, score_of):
         ax.set_ylim(lo, hi)
         ax.set_aspect("equal")
         ax.grid(color="0.92", lw=0.8, zorder=-1)
-        ax.set_xlabel("Observed apex (normalized % organic)")
+        ax.set_xlabel("Observed apex (% organic)")
         if ax is axes[0]:
             ax.set_ylabel("Predicted apex")
     fig.suptitle(title, fontsize=14, weight="bold")
-    fig.subplots_adjust(left=0.05, right=0.99, bottom=0.2, top=0.78, wspace=0.25)
+    # right 0.96, not 0.99: the last panel's x label ran off the edge of the page.
+    fig.subplots_adjust(left=0.05, right=0.96, bottom=0.2, top=0.78, wspace=0.25)
     handles = cluster_handles(range(1, k_of[s] + 1)) + [
         Line2D([], [], color="black", lw=1.4, label="Identity"),
         Line2D([], [], color="0.35", lw=1.1, label="Bars: the observed peak, apex ± half-width")]
@@ -263,7 +265,9 @@ def method_figures(s, entry, lo, hi):
     # Slide-ready: two columns up to four clusters, three beyond, so the figure never grows taller than it is wide.
     ncol = min(len(clusters), 2 if len(clusters) <= 4 else 3)
     nrow = math.ceil(len(clusters) / ncol)
-    fig, axes = plt.subplots(nrow, ncol, figsize=(5.5 * ncol, 3.5 * nrow), squeeze=False)
+    # Wide columns and a small label face: the descriptor names are long, and on narrower panels they pushed the bars
+    # into a strip so thin that its two tick labels overlapped.
+    fig, axes = plt.subplots(nrow, ncol, figsize=(7.0 * ncol, 3.7 * nrow), squeeze=False)
     for ax in axes.ravel()[len(clusters):]:
         ax.axis("off")
     for ax, c in zip(axes.ravel(), clusters):
@@ -273,9 +277,12 @@ def method_figures(s, entry, lo, hi):
         color = CLUSTER_COLORS[c - 1]
         ax.barh(range(len(values)), values, color=color, edgecolor=darker(color), linewidth=1.0)
         ax.set_yticks(range(len(values)))
-        ax.set_yticklabels(names, fontsize=12)
-        ax.set_title(f"{SETS[s]} cluster {c} (n = {top[str(c)]['n']})", color=darker(color, 0.85), weight="bold")
-        ax.set_xlabel("mean |SHAP| (fraction of the gradient)")
+        ax.set_yticklabels(names, fontsize=10)
+        ax.set_title(f"{SETS[s]} cluster {c} (n = {top[str(c)]['n']})", color=darker(color, 0.85), weight="bold",
+                     fontsize=12)
+        ax.set_xlabel("mean |SHAP| (fraction of the gradient)", fontsize=10.5)
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=3))
+        ax.tick_params(axis="x", labelsize=10)
     fig.suptitle(f"{shown}\n{SETS[s]} clusters, {entry['shap']['algorithm']}, normalized % organic at the apex",
                  fontsize=16)
     fig.tight_layout(rect=(0, 0, 1, 0.93))
@@ -353,9 +360,12 @@ for t, entry0 in targets.items():
             ax.bar(np.arange(len(COMPARED)) + (n_ - (len(SETS) - 1) / 2) * width,
                    [np.nan if x is None else x for x in v], width, color=SET_COLORS[s],
                    edgecolor=darker(SET_COLORS[s]), linewidth=1.0, label=f"{SETS[s]} clusters")
+    # Nine names on a third of the width: turned, so "Symbolic Regression" and "Best of each method" cannot run into
+    # their neighbours.
     for ax, title in zip(axes, ("Validation R²", f"Validation RMSE ({units})", f"Test RMSE ({units})")):
         ax.set_xticks(range(len(COMPARED)))
-        ax.set_xticklabels([TICK.get(a, a) for a in COMPARED], fontsize=12)
+        ax.set_xticklabels([{BEST: "Best of each method"}.get(a, a) for a in COMPARED], fontsize=11, rotation=30,
+                           ha="right", rotation_mode="anchor")
         ax.set_title(title, weight="bold")
         ax.grid(axis="y", color="0.92", lw=0.8, zorder=-1)
     axes[-1].legend(loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False)
@@ -384,7 +394,9 @@ for t, entry0 in targets.items():
                    edgecolor=darker(color) if name != "median" else "0.4", linewidth=0.9, zorder=3)
     for ax, title, ylabel in zip(axes, ("Held-out test R²", "Held-out test RMSE"), ("R²", f"RMSE ({units})")):
         ax.set_xticks(range(len(SETS)))
-        ax.set_xticklabels([f"{SETS[s]} clusters" for s in SETS])
+        # Turned: "Tanimoto t-SNE clusters" beside "UMAP clusters" met in the middle when they were set flat.
+        ax.set_xticklabels([f"{SETS[s]} clusters" for s in SETS], fontsize=11, rotation=18, ha="right",
+                           rotation_mode="anchor")
         ax.axhline(0, color="0.35", lw=1.0, zorder=2)
         ax.set(title=title, ylabel=ylabel)
         ax.grid(axis="y", color="0.92", lw=0.8, zorder=0)
@@ -454,9 +466,12 @@ for ax, s in zip(axes, SETS):
                 lw=2.2, marker="o", ms=5, zorder=3)
         ax.plot(share, [np.nan if v is None else v for v in curve["train_rmse"]], color=ALGORITHM_COLORS[a], lw=1.4,
                 ls="--", alpha=0.8, zorder=2)
-    ax.set(xlabel="Share of each method's train rows (%)", title=f"{SETS[s]} clusters")
+    ax.set_title(f"{SETS[s]} clusters")
     ax.grid(color="0.92", lw=0.8, zorder=0)
-axes[0].set_ylabel(f"RMSE ({targets[PRIMARY]['units']}), median over the methods")
+# One x label under the row: repeated under every panel, the four met end to end.
+fig.supxlabel("Share of each method's train rows (%)", fontsize=13)
+# Two lines: on one, the label was taller than the panel and its ends were cut off.
+axes[0].set_ylabel(f"RMSE ({targets[PRIMARY]['units']})\nmedian over the methods", fontsize=11)
 axes[-1].legend(handles=[Line2D([], [], color=ALGORITHM_COLORS[a], lw=2.2, label=a) for a in QSRR_ALGORITHMS]
                 + [Line2D([], [], color="0.35", lw=2.2, label="Validation"),
                    Line2D([], [], color="0.35", lw=1.4, ls="--", label="Train")],

@@ -189,7 +189,8 @@ for n_, s in enumerate(SETS):
                label=f"{SETS[s]} clusters")
 for ax, title in zip(axes, ("Validation R²", "Validation RMSE (log10 units)", "Test RMSE (log10 units)")):
     ax.set_xticks(range(len(COMPARED)))
-    ax.set_xticklabels(COMPARED, fontsize=12)
+    # Turned: "Symbolic Regression" and "Consensus" ran into each other when they were set flat.
+    ax.set_xticklabels(COMPARED, fontsize=11, rotation=30, ha="right", rotation_mode="anchor")
     ax.set_title(title, weight="bold")
     ax.grid(axis="y", color="0.92", lw=0.8, zorder=-1)
 axes[-1].legend(loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False)
@@ -214,7 +215,8 @@ for i, name in enumerate(series):
                edgecolor=darker(color) if name != "median" else "0.4", linewidth=0.9, zorder=3)
 for ax, title, ylabel in zip(axes, ("Held-out test R²", "Held-out test RMSE"), ("R²", "RMSE (log10 units)")):
     ax.set_xticks(range(len(SETS)))
-    ax.set_xticklabels([f"{SETS[s]} clusters" for s in SETS])
+    ax.set_xticklabels([f"{SETS[s]} clusters" for s in SETS], fontsize=11, rotation=18, ha="right",
+                       rotation_mode="anchor")
     ax.axhline(0, color="0.35", lw=1.0, zorder=2)
     ax.set(title=title, ylabel=ylabel)
     ax.grid(axis="y", color="0.92", lw=0.8, zorder=0)

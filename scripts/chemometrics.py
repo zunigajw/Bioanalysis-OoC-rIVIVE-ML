@@ -596,9 +596,13 @@ SHAP_CMAP = LinearSegmentedColormap.from_list("feature value", ["#008bfb", "#8b2
 SHAP_TOP = 10
 
 # Slide-ready type: axis labels and tick labels read from the back of a room when the figure fills a slide.
+# savefig.pad_inches 0.3, not the default 0.1: every figure is saved with bbox_inches="tight", which crops to the
+# artists themselves, and an axis label or a tick at the edge of the last panel then sat on the edge of the page and
+# read as cut off.
 STYLE = {"font.size": 13, "axes.titlesize": 14, "axes.labelsize": 14, "xtick.labelsize": 12, "ytick.labelsize": 12,
-         "legend.fontsize": 12, "figure.titlesize": 16, "savefig.dpi": 300, "axes.linewidth": 1.2,
-         "axes.spines.top": False, "axes.spines.right": False, "xtick.major.width": 1.1, "ytick.major.width": 1.1}
+         "legend.fontsize": 12, "figure.titlesize": 16, "savefig.dpi": 300, "savefig.pad_inches": 0.3,
+         "axes.linewidth": 1.2, "axes.spines.top": False, "axes.spines.right": False, "xtick.major.width": 1.1,
+         "ytick.major.width": 1.1}
 MATH_STYLE = {"mathtext.fontset": "stix", "font.family": "STIXGeneral"}   # textbook maths in the functions figure
 MAP_POINT = 7        # marker area (pt^2) in the 3D cluster maps
 MAP_MARGIN = 0.03    # share of each axis range left free around the cloud, which sits centred in the box

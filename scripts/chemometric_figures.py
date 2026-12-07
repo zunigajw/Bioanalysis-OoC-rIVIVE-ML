@@ -86,12 +86,14 @@ axes[0].plot(n, 100 * np.cumsum(scree), color="#C62828", lw=2.0, marker="o", ms=
              label="Cumulative")
 kept = int(info.get("pca_components", 3))   # every component carrying the variance target, not a fixed three
 axes[0].axvline(kept + 0.5, color="0.35", ls="--", lw=1.2, zorder=2)
+# The note sits inside the panel, its right edge on the axis edge, below the cumulative curve and above the bars;
+# anchored on the right it cannot run into the loadings panel.
 axes[0].annotate(f"PC1-PC{kept} used\nfor the clusters\n({100 * scree[:kept].sum():.0f}% of the variance)",
-                 xy=(kept + 0.5, 95), xytext=(min(kept + 2, len(scree) - 1.5), 60), fontsize=13,
-                 arrowprops=dict(arrowstyle="->", color="0.35", lw=1.0))
+                 xy=(kept + 0.5, 95), xytext=(len(scree) + 0.4, 52), fontsize=12, ha="right", va="center",
+                 arrowprops=dict(arrowstyle="->", color="0.35", lw=1.0, shrinkB=4))
 axes[0].set(xlabel="Principal component", ylabel="Variance explained (%)",
-            title="Scree plot of the physicochemical properties", xticks=n)
-axes[0].legend(frameon=False, loc="center right")
+            title="Scree plot of the physicochemical properties", xticks=n, xlim=(0.3, len(scree) + 0.7))
+axes[0].legend(frameon=False, loc="upper left")
 order = np.argsort(-np.abs([info["pca_loadings"]["PC1"][p] for p in properties]))
 y = np.arange(len(properties))[::-1]
 width = 0.26
@@ -255,11 +257,12 @@ EQUATIONS = [
      "The one model that can be written down.  Terms enter along a LASSO path, cut at a term count\n"
      "chosen by the same cross-validation as every other setting; the survivors are refitted by least\n"
      "squares, and a square or product always brings its linear terms with it (weak heredity)."),
-    ("Consensus  -  the mean of the algorithms", "#4A4A4A",
-     r"$\hat{y}_{cons} \; = \; \dfrac{1}{A} \sum_{a=1}^{A} \hat{y}_a \,, \qquad A = 6$",
-     "An unweighted average of the six predictions above.  Every algorithm of a method is fitted on\n"
-     "the same selected features, so they share one applicability domain and the average needs no\n"
-     "gate on its members (Tropsha 2010; Gramatica 2020)."),
+    ("Consensus  -  the algorithms stacked by non-negative least squares", "#4A4A4A",
+     r"$\hat{y}_{cons} \; = \; \sum_{a=1}^{A} w_a \, \hat{y}_a \,, \qquad w \; = \; \arg\min_{w \, \geq \, 0} \| y - "
+     r"\hat{Y}_{oof} \, w \|^{2} \,, \qquad \sum_a w_a = 1$",
+     "The weights are fitted on the out-of-fold predictions of the train rows alone, so the validation\n"
+     "and the test rows choose nothing; held at or above zero, a member that only adds noise is\n"
+     "weighted out rather than subtracted (Tropsha 2010; Gramatica 2020)."),
     ("95% prediction interval  -  split conformal", "#4A4A4A",
      r"$\hat{y} \, \pm \, q \,, \qquad q \; = \; Q_{0.95} \! \left( | y_i - \hat{y}_i | \right)_{i \, \in \, "
      r"\mathrm{validation}}$",
