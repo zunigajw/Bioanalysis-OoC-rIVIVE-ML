@@ -138,7 +138,7 @@ jobs:
             output/fu_check.xlsx
 
   models:
-    name: "7. Models, figures, strategies, study figures and the report (qsrr_model.py, fu_model.py, strategy_models.py, study_figures.py, report.typ)"
+    name: "7. Models, figures, strategies, study figures and the report (qsrr_model.py, fu_model.py, strategy_models.py, study_figures.py, report_*.typ)"
     if: github.event_name == 'workflow_dispatch' && inputs.models
     needs: endpoint_tensors
     runs-on: ubuntu-24.04
@@ -164,5 +164,5 @@ jobs:
             output/fu_results.json
             output/strategy_models.json
             output/*_predictions.*
-            output/report.pdf
+            output/report_*.pdf
             Figures

@@ -17,13 +17,13 @@ method" and the consensus appear in the comparison and control figures and in th
 an algorithm by position: every series is named, and the saved predictions are read by name
 (<set>.<target index>.<algorithm>, .best, .consensus). The cluster design figures are not drawn here:
 chemometric_figures.py draws them once in Figures/Chemometrics/01 Cluster design, and this script copies their paths
-from output/figures_clusters.json into its own catalogue, so report.typ reads F.clusters as it always did (they are
+from output/figures_clusters.json into its own catalogue, so the report reads F.clusters as it always did (they are
 drawn first if that file is not there yet).
 
 Input : output/results.json, output/qsrr_<set>.safetensors for every set, qsrr_predictions.safetensors,
         figures_clusters.json
 Output: "Figures/RT" in the project folder (one "<set> clusters" folder per set, Across the sets), with "00 Index.txt"
-        (what each figure shows), and output/figures_retention.json (every figure's file, read by report.typ). The
+        (what each figure shows), and output/figures_retention.json (every figure's file, read by the report). The
         folder comes from the endpoint registry in chemometrics.py, which is also what puts the shared chemometrics
         and the other endpoints beside it under the one Figures folder.
 Usage : python scripts/qsrr_figures.py <database.db>
@@ -299,7 +299,7 @@ for name in FOLDER.values():
 for s in SETS:
     (FIG / FOLDER[s] / "Each method").mkdir(exist_ok=True)
 # The cluster design figures are shared: chemometric_figures.py draws them once, before any endpoint is fitted. Their
-# paths are copied into this catalogue so report.typ reads F.clusters as it always did. If the shared catalogue is not
+# paths are copied into this catalogue so the report reads F.clusters as it always did. If the shared catalogue is not
 # on disk (this script run on its own before the cluster stage), they are drawn now rather than left missing.
 shared = OUT / "figures_clusters.json"
 if not shared.exists():

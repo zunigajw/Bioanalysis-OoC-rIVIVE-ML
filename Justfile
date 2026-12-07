@@ -3,13 +3,15 @@
 #   git clone <this repo> && cd ooc-drug-ml && just && just check
 #
 #   Justfile -> compose.yml | Containerfile -> Makefile -> ./scripts/*.py -> *.db
-#            -> data/inputs/{train,eval}.safetensors -> output/results.json -> report.typ -> output/report.pdf
+#            -> data/inputs/{train,eval}.safetensors -> output/results.json -> report_*.typ -> output/report_*.pdf
 #
 # `just` builds the Podman image from the Containerfile and runs the Makefile inside it: the database (RDKit, ChEMBL,
 # ICE, chromatography), the model inputs, one shared cluster design (four cluster sets), then both endpoints with the
 # same steps - retention (Figures/RT) and the fraction unbound in plasma (Figures/Protein-Binding) - every clustering
-# strategy scored on both, every figure under the one Figures folder, and the report (output/report.pdf: every figure
-# with a descriptive caption and the held-out metrics beside the controls; no interpretation). Only changed steps are
+# strategy scored on both, every figure under the one Figures folder, and the report in three parts (the retention
+# model, the protein-binding model and the appendix they share: output/report_qsrr.pdf, report_protein_binding.pdf
+# and report_appendix.pdf, every figure with a descriptive caption and the held-out metrics beside the controls; no
+# interpretation). Only changed steps are
 # rebuilt, so a change to the training data reruns the analysis and redraws the figures that depend on it.
 #
 # `just check` runs every check with its negative control; `just clean` empties output/ but keeps the download cache.
@@ -28,7 +30,7 @@ default: all
 #   2 clusters  the shared cluster design and Figures/Chemometrics  (needs no endpoint)
 #   3 rt        the retention models and Figures/RT
 #   4 pb        the protein-binding models and Figures/Protein-Binding
-# so Figures/Chemometrics is on disk before any model is fitted; report.pdf (both parts) is written once both
+# so Figures/Chemometrics is on disk before any model is fitted; the three report PDFs are written once both
 # endpoints are in. Any stage can also be asked for on its own, by the name above.
 all:
     @just _run make
@@ -45,7 +47,7 @@ rt:
 pb:
     @just _run make fu_model fu_figures figure_index
 
-# The one report, both parts, from the saved results and figures of both endpoints.
+# The report, all three parts, from the saved results and figures of both endpoints.
 report:
     @just _run make report
 

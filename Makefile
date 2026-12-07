@@ -1,7 +1,7 @@
 # Makefile: the whole chain, in one command.
 #
 #   Justfile -> compose.yml | Containerfile -> Makefile -> ./scripts/*.py -> *.db
-#            -> data/inputs/{train,eval}.safetensors -> output/results.json -> report.typ -> output/report.pdf
+#            -> data/inputs/{train,eval}.safetensors -> output/results.json -> report_*.typ -> output/report_*.pdf
 #
 # Called by the Justfile inside the Podman container (make). The stages can also be run one at a time
 # (make schema, rdkit, chembl, ice, chromatography, database), which GitHub does to draw the flow.
@@ -34,7 +34,11 @@ QSRR    := $(OUT)/qsrr_pca.safetensors $(OUT)/qsrr_tsne.safetensors $(OUT)/qsrr_
            $(OUT)/qsrr_tanimoto.safetensors $(OUT)/qsrr_compounds.safetensors
 RESULTS := $(OUT)/results.json
 FIGURES := $(OUT)/figures_retention.json
-REPORT  := $(OUT)/report.pdf
+# The report is three parts, one PDF each: the retention model, the protein-binding model, and the appendix that
+# carries what they share (the pipeline, the cluster design, the correlations, the strategies, every method).
+REPORT_PARTS := qsrr protein_binding appendix
+REPORT  := $(addprefix $(OUT)/report_,$(addsuffix .pdf,$(REPORT_PARTS)))
+REPORT_SRC   := report_common.typ $(addprefix report_,$(addsuffix .typ,$(REPORT_PARTS)))
 FU         := $(OUT)/fu_pca.safetensors $(OUT)/fu_tsne.safetensors $(OUT)/fu_umap.safetensors \
               $(OUT)/fu_tanimoto.safetensors $(OUT)/fu_compounds.safetensors
 FU_RESULTS := $(OUT)/fu_results.json
@@ -197,15 +201,18 @@ $(FIGURES): $(RESULTS) scripts/qsrr_figures.py scripts/chemometrics.py scripts/p
 figures:
 	$(PYTHON) scripts/qsrr_figures.py $(DB)
 
-# The report is the figures: report.typ places every figure of the run with a descriptive caption and, beside each
-# endpoint's figures, the held-out test metrics of every algorithm next to the negative and positive controls, read
-# from the results files; Typst writes the PDF. It carries no interpretation.
-$(REPORT): report.typ $(RESULTS) $(FIGURES) $(FU_RESULTS) $(FU_FIGURES) $(STUDY_FIGURES) $(STRATEGY) \
-           $(CLUSTER_FIGURES) $(CORRELATION_FIGURES)
-	$(PYTHON) -c "import typst; typst.compile('report.typ', output='$(REPORT)')"
+# The report is the figures, in three parts: each part places the figures of its stage with a descriptive caption
+# and, beside each endpoint's figures, the held-out test metrics of every algorithm next to the negative and
+# positive controls, read from the results files; Typst writes one PDF per part. It carries no interpretation.
+# The two study figures open both model parts. report_common.typ holds what the three share.
+$(OUT)/report_%.pdf: report_%.typ report_common.typ $(RESULTS) $(FIGURES) $(FU_RESULTS) $(FU_FIGURES) \
+                     $(STUDY_FIGURES) $(STRATEGY) $(CLUSTER_FIGURES) $(CORRELATION_FIGURES)
+	$(PYTHON) -c "import typst; typst.compile('report_$*.typ', output='$@')"
 
 report:
-	$(PYTHON) -c "import typst; typst.compile('report.typ', output='$(REPORT)')"
+	@for p in $(REPORT_PARTS); do \
+	    $(PYTHON) -c "import typst; typst.compile('report_$$p.typ', output='$(OUT)/report_$$p.pdf')"; \
+	done
 
 # The written report (the interpretation: written_report.typ with its two parts, retention.typ and
 # protein_binding.typ) is kept beside the project and is not part of `all`; it is built on request.
