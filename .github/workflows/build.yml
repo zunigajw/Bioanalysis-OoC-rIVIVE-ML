@@ -1,16 +1,11 @@
 # The same container and Makefile stages that `just` runs, one job per stage, so the run page draws the pipeline
 # flow. Downloads (ChEMBL, ICE) are cached between runs, so the databases are searched again only when the compound
-# list changes. The model stages run on the free runner only when started by hand (workflow_dispatch): they take
-# hours; a push builds the database, the model inputs and the checks.
+# list changes. A push builds the database, the model inputs and the checks; starting the workflow by hand
+# (workflow_dispatch) runs all seven jobs, the model stage included, which takes hours on the free runner.
 name: Database, cluster design, QSRR and protein-binding models
 on:
   push:
   workflow_dispatch:
-    inputs:
-      models:
-        description: "Also fit the models, draw every figure and build the report (hours)"
-        type: boolean
-        default: false
 
 # One run of this workflow at a time, and a new one waits rather than replacing the one running: the database job
 # searches ChEMBL and ICE compound by compound into a cache that is only written when the job ends, so two runs at
@@ -151,7 +146,7 @@ jobs:
 
   models:
     name: "7. Models, figures, strategies, study figures and the report (qsrr_model.py, fu_model.py, strategy_models.py, study_figures.py, report_*.typ)"
-    if: github.event_name == 'workflow_dispatch' && inputs.models
+    if: github.event_name == 'workflow_dispatch'
     needs: endpoint_tensors
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -167,7 +162,14 @@ jobs:
         with: {name: clusters, path: .}
       - uses: actions/download-artifact@v8
         with: {name: endpoint-tensors, path: output}
-      - run: podman load -q -i image.tar && $RUN
+      # The stages this job owns, named in the order `make all` runs them, which is the order they have to run in:
+      # qsrr_figures.py clears Figures/RT before transfer.py writes into it, fu_figures.py clears
+      # Figures/Protein-Binding before tobit.py writes into it, the study figures read both endpoints and the
+      # strategy scores, and the figure index is written last from what is on disk.
+      - run: |
+          podman load -q -i image.tar
+          $RUN model figures fu_model fu_figures strategy_models transfer phase_transfer tobit \
+               study_figures report figure_index
       - uses: actions/upload-artifact@v7
         with:
           name: results-figures-report
