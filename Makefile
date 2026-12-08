@@ -67,9 +67,9 @@ DB_CODE := $(addprefix scripts/,rdkit_features.py chembl.py ice.py chromatograph
 .PHONY: tensors clusters cluster_figures correlation_figures figure_index
 .PHONY: qsrr_tensors model figures report check working_spreadsheet
 .PHONY: fu_tensors fu_model fu_figures
-.PHONY: ionization chemberta clinical_fu cluster_designs strategy_models study_figures transfer phase_transfer tobit
+.PHONY: ionization chemberta clinical_fu mcmrt cluster_designs strategy_models study_figures transfer phase_transfer tobit
 .PHONY: written_report
-all: $(DB) $(TENSORS) $(IONIZATION) $(CHEMBERTA) $(CLUSTERS) $(DESIGNS) $(CLINICAL) $(CLUSTER_FIGURES) \
+all: $(DB) $(TENSORS) $(IONIZATION) $(CHEMBERTA) $(CLUSTERS) $(DESIGNS) $(MCMRT) $(CLINICAL) $(CLUSTER_FIGURES) \
      $(CORRELATION_FIGURES) \
      $(QSRR) $(RESULTS) $(FIGURES) $(FU) $(FU_RESULTS) $(FU_FIGURES) $(STRATEGY) $(TRANSFER) $(PHASE_TRANSFER) \
      $(TOBIT) $(STUDY_FIGURES) $(REPORT) figure_index

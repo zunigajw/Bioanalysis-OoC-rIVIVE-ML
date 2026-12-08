@@ -2,6 +2,12 @@
 # flow. Downloads (ChEMBL, ICE) are cached between runs, so the databases are searched again only when the compound
 # list changes. A push builds the database, the model inputs and the checks; starting the workflow by hand
 # (workflow_dispatch) runs all seven jobs, the model stage included, which takes hours on the free runner.
+#
+# Each job downloads the artifacts of the stages before it and stamps them as the newest thing in the tree before
+# it calls make. actions/download-artifact restores the mtime a file had when it was uploaded, while
+# actions/checkout stamps every source with the time this job started, so without that step make reads the whole
+# pipeline as out of date and rebuilds it from the database in every job: the checks job spent two hours refitting
+# what it had been handed, and then failed outright when ChEMBL answered HTTP 500 to a record it had to re-fetch.
 name: Database, cluster design, QSRR and protein-binding models
 on:
   push:
@@ -64,6 +70,8 @@ jobs:
         with: {path: image.tar, key: "container-${{ hashFiles('Containerfile', 'requirements.txt') }}", fail-on-cache-miss: true}
       - uses: actions/download-artifact@v8
         with: {name: database, path: output}
+      - name: The downloaded artifacts are given, not rebuilt (see the note at the top of this file)
+        run: find output data/inputs Figures -name cache -prune -o -type f -print0 2>/dev/null | xargs -0 -r touch
       - run: podman load -q -i image.tar && $RUN tensors ionization chemberta clinical_fu
       - uses: actions/upload-artifact@v7
         with:
@@ -85,6 +93,8 @@ jobs:
         with: {name: database, path: output}
       - uses: actions/download-artifact@v8
         with: {name: inputs, path: .}
+      - name: The downloaded artifacts are given, not rebuilt (see the note at the top of this file)
+        run: find output data/inputs Figures -name cache -prune -o -type f -print0 2>/dev/null | xargs -0 -r touch
       - run: podman load -q -i image.tar && $RUN clusters cluster_designs cluster_figures correlation_figures
       - uses: actions/upload-artifact@v7
         with:
@@ -96,7 +106,7 @@ jobs:
             Figures/Chemometrics
 
   endpoint_tensors:
-    name: "5. Endpoint tensors: retention and fraction unbound, one file per cluster set (qsrr_tensors.py, fu_tensors.py)"
+    name: "5. Endpoint tensors and the outside retention set: retention, fraction unbound, MCMRT (qsrr_tensors.py, fu_tensors.py, mcmrt.py)"
     needs: clusters
     runs-on: ubuntu-24.04
     steps:
@@ -109,15 +119,22 @@ jobs:
         with: {name: inputs, path: .}
       - uses: actions/download-artifact@v8
         with: {name: clusters, path: .}
-      - run: podman load -q -i image.tar && $RUN qsrr_tensors fu_tensors
+      - name: The downloaded artifacts are given, not rebuilt (see the note at the top of this file)
+        run: find output data/inputs Figures -name cache -prune -o -type f -print0 2>/dev/null | xargs -0 -r touch
+      # MCMRT is the outside retention database put into this project's feature space. It reads the cluster design,
+      # so it belongs after job 4, and phase_transfer.py in job 7 reads output/mcmrt.xlsx, so it has to be built
+      # and carried forward before then.
+      - run: podman load -q -i image.tar && $RUN mcmrt qsrr_tensors fu_tensors
       - uses: actions/upload-artifact@v7
         with:
           name: endpoint-tensors
           path: |
             output/qsrr_*.safetensors
             output/fu_*.safetensors
+            output/mcmrt.safetensors
             output/qsrr_tensors.xlsx
             output/fu_tensors.xlsx
+            output/mcmrt.xlsx
 
   check:
     name: "6. Checks with negative controls (check.py, qsrr_check.py, fu_check.py)"
@@ -135,6 +152,8 @@ jobs:
         with: {name: clusters, path: .}
       - uses: actions/download-artifact@v8
         with: {name: endpoint-tensors, path: output}
+      - name: The downloaded artifacts are given, not rebuilt (see the note at the top of this file)
+        run: find output data/inputs Figures -name cache -prune -o -type f -print0 2>/dev/null | xargs -0 -r touch
       - run: podman load -q -i image.tar && $RUN check
       - uses: actions/upload-artifact@v7
         with:
@@ -162,6 +181,8 @@ jobs:
         with: {name: clusters, path: .}
       - uses: actions/download-artifact@v8
         with: {name: endpoint-tensors, path: output}
+      - name: The downloaded artifacts are given, not rebuilt (see the note at the top of this file)
+        run: find output data/inputs Figures -name cache -prune -o -type f -print0 2>/dev/null | xargs -0 -r touch
       # The stages this job owns, named in the order `make all` runs them, which is the order they have to run in:
       # qsrr_figures.py clears Figures/RT before transfer.py writes into it, fu_figures.py clears
       # Figures/Protein-Binding before tobit.py writes into it, the study figures read both endpoints and the
