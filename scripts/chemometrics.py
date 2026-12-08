@@ -14,9 +14,10 @@ Descriptors fall into three kinds, and kind() decides which a name belongs to:
   Structural modifier       Counts of rings, heteroatoms and amide bonds (STRUCTURAL), topological indices,
                             fingerprint density, VSA family, BCUT, WHIM, AUTOCORR3D. Fine-tuning only: offered to
                             a model after every property, and kept only if it lowers the cross-validated error. A
-                            modifier never groups the compounds.
-  Excluded                  Functional group counts (fr_*). They label chemistry rather than explaining a
-                            mechanism, so they enter neither the clustering nor the models.
+                            modifier never leads. It does group the compounds, but only through the modifier
+                            matrix: after Nie (Front. Chem. 2022), who reduced a matrix without and a matrix with
+                            his interaction-based features separately, clusters.py reduces a property matrix and a
+                            modifier matrix on their own and carries both. Nothing is excluded (20261207).
 
 This ordering is what keeps an interpretable property from being masked. The 20261206 run put FpDensityMorgan1,
 Kappa2 and fr_ester at the top of the SHAP tables while MolWt, TPSA, NumRotatableBonds, NumHDonors, NumHAcceptors
@@ -178,6 +179,20 @@ CLUSTERING_BLOCKS = {
     # Added 20261207 on review: biphenyl retention diverges from C18 through pi-pi stacking, which none of the other
     # blocks measures. The ring counts stay structural modifiers; the fraction is the property.
     "aromaticity": ["Aromatic atom fraction"],
+    # Added 20261207. These are this project's answer to Nie's molecular interaction-based features: he docked each
+    # analyte against the stationary phase and used the scores as descriptors, which needs a docking licence this
+    # project does not have. What it does have is the analyte described in the eluent it actually meets - near pH
+    # 2.7 under 0.1% formic acid - rather than in blood, so an acid that is an anion in plasma is uncharged on the
+    # column. They were properties already and were being kept out of the space; two of them are among the most
+    # selected features of every retention model, and log D in the mobile phase is the second strongest correlate
+    # of the retention residual, which is the evidence that the space was missing them.
+    # The cost, stated plainly: this one design is shared by both endpoints, so the protein-binding clusters are now
+    # organized partly by chromatographic conditions that have nothing to do with plasma. It is one block of eight
+    # and it is block-scaled, the pH 7.4 ionization block is untouched, and the retention endpoint is the weaker of
+    # the two by far - so the trade is worth making, but it is a trade.
+    "interaction with the mobile phase": ["Mobile phase logD", "Mobile phase neutral fraction",
+                                          "Mobile phase anionic charge", "Mobile phase cationic charge",
+                                          "Lipophilicity, ionized"],
 }
 # Kept out on purpose: MolWt and NumRotatableBonds (bulk size and flexibility) and the 3D shape descriptors, so that
 # size and shape do not drown out lipophilicity and charge in the spaces; they remain model features.
@@ -186,51 +201,52 @@ BLOCK_OF = {p: name for name, block in CLUSTERING_BLOCKS.items() for p in block}
 BLOCK_SCALING = True
 
 # ---- what a descriptor is allowed to do ----------------------------------------------------------------------------
-# Functional group counts never enter the clustering or the models: a count of esters or phenols labels chemistry
-# rather than explaining a separation or binding mechanism, and in the 20261206 run fr_ester was the top SHAP
-# feature of 5 of the 96 cluster tables, crowding out the properties.
-EXCLUDED_PREFIXES = ("fr_",)
+# Nothing is excluded (20261207, his instruction: integrate rather than exclude, and let what used to be dropped act
+# as a structural modifier). Three families used to be deleted outright because each one crowded the properties out:
+# fr_ester led the SHAP table of 5 of the 96 clusters in the 20261206 run, and the 3D autocorrelation components took
+# almost every place in every cluster of the retention run - components 3, 8, 10, 13, 15, 16 and 18 led all three
+# UMAP clusters on the C18 10 min method, leaving one interpretable term in one cluster. But crowding is a scaling
+# problem, not grounds for deleting a descriptor, and it is answered where it belongs: each family below is a block
+# of its own, and a block's columns are divided by the square root of its size (BLOCK_SCALING), so 194 conformer
+# components carry no more total weight than the two hydrogen-bonding counts. They enter as modifiers - offered only
+# after every property, and only in the modifier matrix of clusters.py, never in the property one.
+# The 3D ensemble components remain conformer-dependent, which is a real instability in the descriptor rather than a
+# framing problem: they are read as a block and never one at a time.
+MODIFIER_PREFIXES = ("fr_",)
 # The collinear shape family of SHAPE_DROPPED, as bare stems so one entry catches both the _3D average and its
-# _flex conformer spread. Taking them out of PROPERTIES is not enough by itself: clusters.py offers every column it
-# finds in PROPERTY_SET before it consults kind(), so a name that had merely stopped being a property would come
-# back as a structural modifier. Both levers are needed, which is why this tuple exists as well.
-EXCLUDED_SHAPE = tuple(sorted({n[:-len("_3D")] for n in SHAPE_DROPPED}))
-# The opaque 3D ensemble families. A 3D autocorrelation component or a WHIM component is a weighted sum over all
-# interatomic distances of a generated conformer: it is a number, not a mechanism, and it cannot be read back as
-# anything a chromatographer or a pharmacologist would recognise. In the 20261206 retention run these took almost
-# every place in every cluster's SHAP table - 3D autocorrelation components 3, 8, 10, 13, 15, 16 and 18 led all
-# three UMAP clusters on the C18 10 min method - leaving one interpretable term (hydrogen bond acceptors) in one
-# cluster. They are also unstable by construction, since their value depends on which conformers were generated.
-# Reversed-phase retention is driven by lipophilicity, molecular volume, hydrogen bonding and ionization; those
-# descriptors exist in this table and were being crowded out.
-EXCLUDED_OPAQUE_3D = ("AUTOCORR3D", "WHIM", "RDF", "MORSE", "GETAWAY")
-EXCLUDED_ALL = EXCLUDED_PREFIXES + EXCLUDED_SHAPE + EXCLUDED_OPAQUE_3D
-# Structural modifiers (topological indices, fingerprint densities, VSA families, BCUT, WHIM, AUTOCORR3D) are
-# fine-tuning: they enter a model only after every property has been offered, and only if they lower the
-# cross-validated error. They can never displace a property.
+# _flex conformer spread.
+MODIFIER_SHAPE = tuple(sorted({n[:-len("_3D")] for n in SHAPE_DROPPED}))
+# A 3D autocorrelation or WHIM component is a weighted sum over all interatomic distances of a generated conformer:
+# a number rather than a mechanism, which is why it is a modifier and not a property.
+MODIFIER_OPAQUE_3D = ("AUTOCORR3D", "WHIM", "RDF", "MORSE", "GETAWAY")
 MODIFIER = "structural modifier"
 PROPERTY = "physicochemical property"
-EXCLUDED = "excluded"
+EXCLUDED = "excluded"   # no descriptor carries this now; kept so a run stored before 20261207 still reads back
 
 
 def kind(name):
-    """What a descriptor is allowed to do: property (leads), modifier (fine-tuning) or excluded."""
+    """What a descriptor is allowed to do: property (leads) or modifier (corrects the property baseline)."""
     bare = name[len("log10(1 + "):-1] if name.startswith("log10(1 + ") else name
-    if bare.startswith(EXCLUDED_ALL):
-        return EXCLUDED
     return PROPERTY if bare in PROPERTIES else MODIFIER
 
 
-def excluded_reason(name):
-    """Why a descriptor is excluded, in words, or None if it is not: a status column must say which rule applied."""
+def modifier_family(name):
+    """Which block of the modifier matrix a descriptor belongs to. The matrix is block-scaled by these groups, so a
+    family of 194 columns carries the same total weight as a family of two and no family can dominate the rest."""
     bare = name[len("log10(1 + "):-1] if name.startswith("log10(1 + ") else name
-    if bare.startswith(EXCLUDED_PREFIXES):
-        return "functional group count"
-    if bare.startswith(EXCLUDED_SHAPE):
-        return "collinear shape descriptor, a function of the principal moments of inertia"
-    if bare.startswith(EXCLUDED_OPAQUE_3D):
-        return "conformer-dependent 3D component that names no mechanism"
-    return None
+    if bare.startswith(MODIFIER_PREFIXES):
+        return "functional group counts"
+    if bare.startswith(MODIFIER_SHAPE):
+        return "shape, principal moments of inertia"
+    if bare.startswith(MODIFIER_OPAQUE_3D):
+        return "3D ensemble components"
+    if "MACCS" in bare:
+        return "MACCS structural keys"
+    if any(w in bare for w in ("VSA", "EState", "E-state", "Surface area", "Estate")):
+        return "surface area and E-state"
+    if "ChemBERTa" in bare or "chemberta" in bare:
+        return "ChemBERTa components"
+    return "topological indices"
 
 
 # ---- readable descriptor names -------------------------------------------------------------------------------------
@@ -330,7 +346,7 @@ def label(name):
     m = re.fullmatch(r"AUTOCORR3D(\d+)_3D", name)
     if m:
         return f"3D autocorrelation component {int(m.group(1))}"
-    if name.startswith("fr_"):   # excluded from the design, so these appear only in the descriptor inventory
+    if name.startswith("fr_"):   # a modifier since 20261207: its own block of the modifier matrix
         return f"Functional group count: {name[3:].replace('_', ' ')}"
     return name
 
@@ -404,7 +420,8 @@ VIF_CLEAN = 5.0                   # Goodarzi reports 1.05-4.31 for every selecte
 # descriptor differs for only a handful of compounds, so if it enters a model it was "specifically selected to allow
 # the good modeling of few high leverage chemicals"; it is prominent in the fit and worthless in prediction. Abu
 # Shuheil (RSC Adv. 2026) pre-treats the same way - constant, near-constant, then |r| > 0.90, which is the cutoff
-# above. The functional group counts themselves are already excluded outright; this catches the rest.
+# above. It applies to the functional group counts too, which are modifiers rather than excluded since 20261207:
+# a count that is non-zero for a handful of compounds is exactly what this filter is for.
 NEAR_CONSTANT = 0.95              # a descriptor whose commonest value covers this share of the rows is not offered
 
 
@@ -472,13 +489,15 @@ OECD_PRINCIPLES = {
                   "in words, and what each one contributes is measured rather than assumed.",
         "evidence": [
             "Properties lead and modifiers only fine-tune (kind(), selection.select), so a mechanism-bearing "
-            "property is never displaced by a fingerprint density; functional group counts are excluded entirely.",
+            "property is never displaced by a fingerprint density. No descriptor is excluded: a modifier family "
+            "acts through a block of its own, scaled so that its size cannot outweigh a mechanism.",
             "Every descriptor carries a readable name saying what it measures (label()), with the RDKit name kept "
             "beside it for traceability.",
             "SHAP per cluster for the best algorithm of each method, with interaction values, and the explicit "
             "closed-form equation of the response surface with its coefficients.",
-            "The cluster design is built from properties alone, and the PCA loadings say which property each axis "
-            "carries.",
+            "The cluster design reduces a property matrix and a modifier matrix separately (after Nie, Front. "
+            "Chem. 2022) and carries both, so the property axes keep their meaning: the PCA loadings say which "
+            "property each property axis carries, whatever the modifiers do.",
         ]},
 }
 
@@ -514,14 +533,15 @@ RT_RANGE_MAX = 1.0      # min
 # Every script loops over this dict: adding a space means adding it here and building it in clusters.py.
 SETS = {"pca": "PCA", "tsne": "t-SNE", "umap": "UMAP", "tanimoto": "Tanimoto t-SNE"}
 SPLITS = ["train", "validation", "test"]
-ALGORITHMS = ["MLR", "PLSR", "SVR", "RF"]          # the four of the approved grid figure, in its column order
-EXTRA_ALGORITHMS = ["GBM", "Symbolic Regression"]             # fitted and scored beside them; shown in the metrics and the
-# comparison figure rather than in the grid, so the approved layout keeps its four columns. GBM is sklearn's
+ALGORITHMS = ["MLR", "PLSR", "SVR", "RF"]          # the four of his methodology, in column order
+EXTRA_ALGORITHMS = ["GBM", "Symbolic Regression"]             # fitted and scored beside them. GBM is sklearn's
 # HistGradientBoosting (the gradient-boosted tree of his methodology); Symbolic Regression is the explicit closed-form model.
 ALL_ALGORITHMS = ALGORITHMS + EXTRA_ALGORITHMS
+# Every algorithm an endpoint fits gets a column of the grid (20261207): the grid is where an algorithm can be read
+# for curvature, spread and the points it misses, and one that is scored but never drawn cannot be read at all.
 # The window model of qsrr_model.py (a network trained on the band loss of the observed peak, reporting the apex)
-# exists for retention only - a peak has a width, a fraction unbound has not - so the fraction unbound figures keep
-# the six.
+# exists for retention only - a peak has a width, a fraction unbound has not - so retention's grid is seven columns
+# wide and the fraction unbound's is six.
 WINDOW_ALGORITHM = "Window"
 QSRR_ALGORITHMS = ALL_ALGORITHMS + [WINDOW_ALGORITHM]
 CONTROLS = {"five properties": "Five properties (positive control)",

@@ -46,8 +46,8 @@
       #fig(c.profile, [#setname(s) space: the clustering properties of the compounds in each cluster.])
     ]
     #if at(G, "strategies") != none and at(G.strategies, s) != none [
-      #fig(G.strategies.at(s), [#setname(s) space: the five clustering strategies on the same compounds, the
-        design marked.])
+      #fig(G.strategies.at(s), [#setname(s) space: the clustering strategies on the same compounds, each with
+        the number of clusters its own technique chose, the design marked.])
     ]
   ]
 ]

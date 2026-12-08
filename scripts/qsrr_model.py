@@ -30,9 +30,9 @@ a verdict, with the coverage reported beside the accuracy inside and outside the
 best algorithm of each method (models.shap_values); the mean absolute SHAP of the ten most influential features of
 each cluster is kept.
 
-The pool hands each method's result back as it finishes (joblib's unordered generator), and the method's approved
-four-algorithm grid is drawn at once into "Figures/RT/<set> clusters/Each method" (plots.algorithm_grid, the same
-function qsrr_figures.py uses; it keeps these files rather than drawing them again).
+The pool hands each method's result back as it finishes (joblib's unordered generator), and the method's
+seven-column algorithm grid is drawn at once into "Figures/RT/<set> clusters/Each method" (plots.algorithm_grid, the
+same function qsrr_figures.py uses; it keeps these files rather than drawing them again).
 
 Input : output/qsrr_<set>.safetensors for every set, qsrr_compounds.safetensors; tables compounds, lc_methods,
         lc_columns, lc_common_scale, lc_peaks
@@ -58,14 +58,15 @@ import numpy as np
 import pandas as pd
 import torch
 from applicability import Domain, accuracy_inside, coverage
-from chemometrics import (ALGORITHMS, CONTROL_PROPERTIES, CONTROLS, OECD_PRINCIPLES, SETS, VIF_CLEAN, endpoint_folder,
-                          label, method_labels)
+from chemometrics import (QSRR_ALGORITHMS, CONTROL_PROPERTIES, CONTROLS, OECD_PRINCIPLES, SETS, VIF_CLEAN,
+                          endpoint_folder, label, method_labels)
 from equation import complexity
 from joblib import Parallel, delayed
 from models import GRIDS_QSRR as GRIDS
 from models import (LEARNING_FRACTIONS, MIN_GROUPS, MISSING, N_TREES, N_TREES_CV, PI_LEVEL, SEED, SELECT_FOLDS, SPLITS,
                     TOP_FEATURES, WORKERS, consensus_weights, database, grid, interval, make, metrics, pick_best,
-                    select_score, shap_values, tidy, weighted_consensus, write_workbook)
+                    select_score, shap_values, tidy, training_curve, watch, watch_curve, weighted_consensus,
+                    write_workbook)
 from models import predict as unclipped
 from plots import GRID_SUFFIX, algorithm_grid, method_file_name
 from selection import choose_size, select, vif
@@ -212,7 +213,8 @@ def fit_task(s, method_id):
     idx = {p: np.flatnonzero(has & (split[s] == p)) for p in SPLITS}
     tr = idx["train"]
     out = {"set": s, "method_id": int(method_id), "rows": np.concatenate(list(idx.values())), "train_rows": tr,
-           "pred": {}, "oof": {}, "control_pred": {}, "learning_curve": {}, "best": None, "shap": None,
+           "pred": {}, "oof": {}, "control_pred": {}, "learning_curve": {}, "training_curve": {}, "best": None,
+           "shap": None,
            "shap_values": None, "new": {}, "domain_rows": None, "new_domain": None}
     if len(tr) < 2:
         out["result"] = {"fitted": False, "reason": "fewer than 2 train rows"}
@@ -307,10 +309,19 @@ def fit_task(s, method_id):
         settings = grid(algorithm, len(cols), n_fit, GRIDS)
         best = min(settings, key=lambda p: oof_of(algorithm, p, tune)[0]) if len(settings) > 1 else settings[0]
         cv_rmse, oof_best = oof_of(algorithm, best, folds)
-        model = fit_model(algorithm, best, x_tr, y_tr)
+        # The one fit of this algorithm that is reported, and so the one followed while it trains: the fits inside
+        # oof_of are the cross-validation folds, and there are settings x folds of them in each of a dozen workers.
+        label = f"{SETS[s]} | M{method_id:02d}"
+        with watch(label):
+            model = fit_model(algorithm, best, x_tr, y_tr)
         models[algorithm], chosen[algorithm] = model, dict(best)
-        print(f"[{SETS[s]} | M{method_id:02d} | {algorithm}] {len(settings)} settings, {len(folds)} folds, "
+        print(f"[{label} | {algorithm}] {len(settings)} settings, {len(folds)} folds, "
               f"{len(tr)} train rows; chosen {best}, out-of-fold RMSE {cv_rmse:.4f}", flush=True)
+        held = (x_all[np.ix_(idx["validation"], cols)], rows["y"][idx["validation"], J]) \
+            if len(idx["validation"]) else None
+        out["training_curve"][algorithm] = step_curve = training_curve(algorithm, model, x_tr, y_tr, held,
+                                                                       (LOW, HIGH))
+        watch_curve(label, algorithm, step_curve)
         m, p_all = {}, {}
         for p_ in SPLITS:
             p_all[p_] = predict(model, x_all[np.ix_(idx[p_], cols)]) if len(idx[p_]) else np.array([])
@@ -460,8 +471,8 @@ def fit_task(s, method_id):
 
 
 def method_figure(out):
-    """The approved four-algorithm grid of one method, drawn the moment its models are in: plots.algorithm_grid,
-    the function qsrr_figures.py uses, into the file qsrr_figures.py keeps."""
+    """The grid of one method, every algorithm fitted for retention in its own column, drawn the moment its models
+    are in: plots.algorithm_grid, the function qsrr_figures.py uses, into the file qsrr_figures.py keeps."""
     s, res = out["set"], out["result"]
     if not res.get("fitted"):
         return
@@ -469,14 +480,16 @@ def method_figure(out):
     data = {}
     for p_ in SPLITS:
         sel = where == p_
-        data[p_] = (rows["y"][idx[sel], J], {a: out["pred"][a][sel] for a in ALGORITHMS}, rows["y_low"][idx[sel], J],
+        data[p_] = (rows["y"][idx[sel], J], {a: out["pred"][a][sel] for a in QSRR_ALGORITHMS},
+                    rows["y_low"][idx[sel], J],
                     rows["y_high"][idx[sel], J], rows["n_injections"][idx[sel]], cluster[s][idx[sel]])
     algs = {a["name"]: a for a in res["algorithms"]}
     shown = method_label[out["method_id"]]
     path = FIG / f"{SETS[s]} clusters" / "Each method" / f"{method_file_name(out['method_id'], shown)}{GRID_SUFFIX}"
     algorithm_grid(path, f"{shown}\n{SETS[s]} clusters: normalized % organic at the peak apex "
                          f"(best: {res['best_algorithm']})", data, lambda a, p_: algs[a]["metrics"][p_],
-                   "Observed normalized % organic", "Predicted normalized % organic")
+                   "Observed normalized % organic", "Predicted normalized % organic",
+                   algorithms=QSRR_ALGORITHMS)
     print(f"[{SETS[s]} | M{out['method_id']:02d}] figure -> {path.relative_to(ROOT).as_posix()}", flush=True)
 
 
@@ -496,6 +509,9 @@ outputs.sort(key=lambda o: (list(SETS).index(o["set"]), o["method_id"]))
 pred = {s: {a: np.full(n_rows, np.nan) for a in GRIDS} for s in SETS}
 control_pred = {s: {n: np.full(n_rows, np.nan) for n in CONTROLS} for s in SETS}
 curves = {s: {a: [] for a in GRIDS} for s in SETS}
+# The step-by-step history of the two algorithms trained in steps, one entry per method, pooled below as the median
+# over the methods at each step: Window over its epochs, GBM over its trees.
+step_curves = {s: {a: [] for a in GRIDS} for s in SETS}
 best_of_row = {s: np.full(n_rows, None, dtype=object) for s in SETS}
 # Williams plot, per row: leverage against the method's train design matrix, standardized residual of the best
 # algorithm, and the verdict of the applicability domain.
@@ -523,6 +539,9 @@ for out in outputs:
         control_pred[s][name][out["rows"]] = values
     for a, c in out["learning_curve"].items():
         curves[s][a].append(c)
+    for a, c in out["training_curve"].items():
+        if c:
+            step_curves[s][a].append(c)
     if out["best"]:
         best_of_row[s][out["rows"]] = out["best"]
     if out["domain_rows"] is not None:
@@ -780,6 +799,14 @@ for s in SETS:
                  "train_rmse": [float(np.median(got_train[f])) if got_train[f] else None
                                 for f in LEARNING_FRACTIONS]}
     entry_set["learning_curve"] = lc
+    # The training curves pooled the same way: every method runs the same number of steps, so the median at each
+    # step is over the methods that have one. An algorithm solved in one shot contributes nothing and is left out.
+    entry_set["training_curve"] = {
+        a: {"step": got[0]["step"],
+            **{k: ([float(np.median(v)) for v in zip(*have)] if (have := [c[k] for c in got if c[k]]) else None)
+               for k in ("loss", "fit_rmse", "held_rmse")},
+            "methods": len(got)}
+        for a in GRIDS if (got := step_curves[s][a])}
     results["sets"][s] = entry_set
 
 # ---- prediction group: compounds without usable retention data, predicted by each method's models --------------------

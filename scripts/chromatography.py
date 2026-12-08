@@ -19,10 +19,16 @@ For every peak:
 Common scale: k_app of every method mapped onto the reference method (the reversed-phase method with the most
 compounds) by a straight line fitted to the compounds both share (medians over injections); a method is used on the
 common scale when it shares MIN_SHARED compounds, the slope is positive and R2 >= MIN_R2.
-Left out of the model (kept in every table with the reason): peaks before EARLY_RT_MIN (the compound keeps its later
+Left out of the model (kept in every table with the reason): every peak of REJECTED_COMPOUNDS; peaks before
+EARLY_RT_MIN (the compound keeps its later
 peaks); with SPE_MIX_OWN_FIRST, the SPE Screening Mix peak of a compound that has its own injection on the same
 method; with NOT_DETECTED_OUT, peaks at the injection front (at or before
 the void t0 + V_extra / F, V_extra from the void time observed on VOID_REFERENCE) or at the end-of-run step; with
+GRADIENT_ONLY, peaks whose apex left the column outside the ramp, where the composition carrying the peak off is the
+initial mixture or the highest the program ever held rather than one the gradient chose; with SPLIT_MIN, the losing
+group where one compound's repeated injections on one method fall into groups further than SPLIT_MIN apart, which are
+two different peaks and not one peak's scatter (the group with the most injections is the compound's, a tie going to
+the group nearer its place on the common scale fitted from the cells whose injections agree); with
 OUTLIER_MIN, every compound with an outlier among repeated injections on one method (one injection more than
 OUTLIER_MIN from the median of 3 or more, or 2 injections more than OUTLIER_MIN apart); HILIC peaks; analytes
 without a structure.
@@ -54,6 +60,19 @@ MIN_SHARED = 5                                # compounds a method must share wi
 MIN_R2 = 0.8                                  # a method is used on the common scale only if its line fits this well
 OUTLIER_MIN = None                            # min: a compound whose repeated injections on one method lie further
 #                                               apart than this is left out; None keeps every injection
+GRADIENT_ONLY = True                          # True keeps only the peaks whose column-outlet composition was on the
+#                                               ramp. Outside it the compound is not eluting at a composition the
+#                                               gradient chose: before the ramp reaches the detector it leaves with the
+#                                               initial mixture, and after the ramp is over it leaves at the highest
+#                                               % organic the program ever held, which pins the model target at 0 or 1.
+SPLIT_MIN = 0.5                               # min: repeated injections of one compound on one method that fall this
+#                                               far apart are two peaks, not one peak's scatter (about six median peak
+#                                               widths). The group holding the most injections is the compound's peak;
+#                                               a tie goes to the group nearer the compound's place on the common
+#                                               scale. None averages every injection, wherever it eluted.
+REJECTED_COMPOUNDS = ("Tetracycline", "Doxycycline", "Valproic Acid")   # rejected on review (20261207): every peak
+#                                               of these is left out, on every method, before anything is fitted
+REJECTED_REASON = "compound rejected on review"
 EARLY_RT_MIN = 1.0                            # min: a peak before this is left out (the compound keeps its later peaks)
 SPE_MIX_OWN_FIRST = True                      # an SPE Screening Mix peak is left out when its compound has a peak of its
 #                                               own injection on the same method; False uses every SPE mix peak
@@ -258,6 +277,39 @@ def segment(steps, t):
     return "final hold" if t <= hold else "return and re-equilibration"
 
 
+def common_scale(kept, reference=None):
+    """Every method's k_app mapped onto one reference method by a straight line through the compounds both share.
+
+    Returns the table of lines, the reference method_id, and the median k_app of every compound on every method.
+    Called twice: once on the cells that are not split, to say where a compound belongs when its injections
+    disagree, and once on everything the model keeps, which is the scale the database stores."""
+    med = kept.groupby(["method_id", "compound_id"]).k_app.median().unstack(0)
+    ref = reference if reference is not None else \
+        int(med.notna().sum().sort_values(ascending=False, kind="stable").index[0])
+    lines = []
+    for method_id in med.columns:
+        both = med[[ref, method_id]].dropna()
+        if method_id == ref:
+            lines.append((method_id, ref, len(both), 0.0, 1.0, 1.0, 1))
+        elif len(both) < 2:
+            lines.append((method_id, ref, len(both), None, None, None, 0))
+        else:
+            slope, intercept = np.polyfit(both[method_id], both[ref], 1)
+            fit = intercept + slope * both[method_id]
+            r2 = 1 - ((both[ref] - fit) ** 2).sum() / ((both[ref] - both[ref].mean()) ** 2).sum()
+            lines.append((method_id, ref, len(both), float(intercept), float(slope), float(r2),
+                          int(len(both) >= MIN_SHARED and slope > 0 and r2 >= MIN_R2)))
+    return (pd.DataFrame(lines, columns=["method_id", "reference_method_id", "n_shared", "intercept", "slope", "r2",
+                                         "used"]), ref, med)
+
+
+def groups_of(rt, limit):
+    """Indices of each group of injections, split wherever consecutive retention times fall more than `limit` minutes
+    apart. One group means the injections agree on where the peak is."""
+    order = rt.sort_values()
+    return [sub.index for _, sub in order.groupby((order.diff() > limit).cumsum())]
+
+
 col = columns.loc[methods.column_id]
 methods["flow_ml_min"] = methods["Flow rate (mL/min)"].astype(float)
 methods["void_volume_ml"] = (np.pi * (col.inner_diameter_mm.to_numpy() / 20) ** 2 * col.length_mm.to_numpy() / 10
@@ -312,7 +364,8 @@ analyte_compound = dict(zip(working.Analyte, working["Compound ID"]))
 peaks["compound_id"] = peaks.Analyte.map(analyte_compound).astype("Int64")
 
 # ---- peaks left out of the model ----------------------------------------------------------------------------------------
-# Peaks before EARLY_RT_MIN. With SPE_MIX_OWN_FIRST, also the SPE Screening Mix peak (short scheduled MRM windows) of
+# Every peak of REJECTED_COMPOUNDS, then peaks before EARLY_RT_MIN. With SPE_MIX_OWN_FIRST, also the SPE Screening
+# Mix peak (short scheduled MRM windows) of
 # a compound that has its own injection on the same method; with NOT_DETECTED_OUT, peaks at the injection front or
 # the end-of-run step; with OUTLIER_MIN, every
 # compound with an outlier among repeated injections on one method (one injection more than OUTLIER_MIN from the
@@ -320,6 +373,10 @@ peaks["compound_id"] = peaks.Analyte.map(analyte_compound).astype("Int64")
 reason = pd.Series(None, index=peaks.index, dtype=object)
 reason[peaks.method_id.map(m.reversed_phase) == 0] = "HILIC column (not reversed phase)"
 reason[peaks.compound_id.isna()] = "no structure in the compound list"
+# Rejected compounds first, so a rejection is never hidden behind another reason: they leave the model on every
+# method and are gone from the common scale, the tensors and every figure that follows.
+rejected_ids = {i for i, n in compounds.items() if str(n).strip() in REJECTED_COMPOUNDS}
+reason[peaks.compound_id.isin(rejected_ids) & reason.isna()] = REJECTED_REASON
 spe_mix = peaks.Flag.fillna("").str.contains("SPE Screening Mix")
 if SPE_MIX_OWN_FIRST:
     own = set(zip(peaks.compound_id[~spe_mix & reason.isna()], peaks.method_id[~spe_mix & reason.isna()]))
@@ -341,6 +398,47 @@ if NOT_DETECTED_OUT:
         "not detected: peak at the injection front (at or before the void)"
     reason[(peaks.elution_segment == "return and re-equilibration") & reason.isna()] = \
         "not detected: peak at the end-of-run step (after the gradient began returning)"
+if GRADIENT_ONLY:
+    off_ramp = (peaks.elution_segment != "gradient") & reason.isna()
+    reason[off_ramp] = ("left the column " + peaks.elution_segment[off_ramp].astype(str)
+                        + ", not while the gradient was passing the detector")
+
+# Repeated injections of one compound on one method that fall into groups further than SPLIT_MIN apart are two
+# different peaks, and only one of them can be the compound: averaging them puts the target where nothing eluted.
+# The group holding the most injections wins. A tie goes to whichever group sits nearer the compound's place on the
+# common scale, which is fitted here from the cells whose injections do agree, so no split cell helps decide another.
+split_note = pd.Series(dtype=object)
+if SPLIT_MIN is not None:
+    kept = peaks[reason.isna()]
+    splits = {key: g for key, g in kept.groupby(["compound_id", "method_id"])
+              if len(groups_of(g["Peak RT (min)"], SPLIT_MIN)) > 1}
+    agree = kept.drop(index=[i for g in splits.values() for i in g.index])
+    lines, ref, med = common_scale(agree)
+    usable = lines[lines.used == 1].set_index("method_id")
+    loser, note = [], {}
+    for (compound_id, method_id), g in splits.items():
+        found = groups_of(g["Peak RT (min)"], SPLIT_MIN)
+        sizes = [len(i) for i in found]
+        best = [i for i, n in zip(found, sizes) if n == max(sizes)]
+        how = "most injections"
+        if len(best) > 1 and method_id in usable.index and compound_id in med.index:
+            # Where the compound sits on the reference method, from its other methods, mapped back onto this one.
+            elsewhere = [usable.intercept[j] + usable.slope[j] * med.at[compound_id, j] for j in usable.index
+                         if j != method_id and pd.notna(med.at[compound_id, j])]
+            if elsewhere:
+                want = (float(np.median(elsewhere)) - usable.intercept[method_id]) / usable.slope[method_id]
+                best = [min(best, key=lambda i: abs(float(peaks.k_app[i].median()) - want))]
+                how = "common scale"
+        keep = best[0]
+        for i in found:
+            if i is not keep:
+                loser.extend(i)
+        where = ", ".join(f"{peaks['Peak RT (min)'][i].median():.2f}" for i in found)
+        note[(compound_id, method_id)] = (f"{len(found)} groups at {where} min; kept "
+                                          f"{peaks['Peak RT (min)'][keep].median():.2f} min by {how}")
+    reason[peaks.index.isin(loser)] = ("another group of this compound's injections on this method held more peaks "
+                                       "or sat nearer its place on the common scale")
+    split_note = pd.Series(note)
 outlier_where = pd.Series(dtype=object)
 if OUTLIER_MIN is not None:
     kept = peaks[reason.isna()]
@@ -361,25 +459,8 @@ pressure = pt.merge(runs[["run_id", "method_id"]], on="run_id").groupby("method_
 methods["pressure_median_psi"] = methods.method_id.map(pressure.median())
 
 # ---- common scale: every method onto the reference method --------------------------------------------------------------
-rp = peaks[peaks.left_out.isna()]
-med = rp.groupby(["method_id", "compound_id"]).k_app.median().unstack(0)
-ref = (methods.set_index("method").method_id[REFERENCE_METHOD] if REFERENCE_METHOD
-       else int(med.notna().sum().sort_values(ascending=False, kind="stable").index[0]))
-scale = []
-for method_id in med.columns:
-    both = med[[ref, method_id]].dropna()
-    if method_id == ref:
-        scale.append((method_id, ref, len(both), 0.0, 1.0, 1.0, 1))
-        continue
-    if len(both) < 2:
-        scale.append((method_id, ref, len(both), None, None, None, 0))
-        continue
-    slope, intercept = np.polyfit(both[method_id], both[ref], 1)
-    fit = intercept + slope * both[method_id]
-    r2 = 1 - ((both[ref] - fit) ** 2).sum() / ((both[ref] - both[ref].mean()) ** 2).sum()
-    scale.append((method_id, ref, len(both), float(intercept), float(slope), float(r2),
-                  int(len(both) >= MIN_SHARED and slope > 0 and r2 >= MIN_R2)))
-scale = pd.DataFrame(scale, columns=["method_id", "reference_method_id", "n_shared", "intercept", "slope", "r2", "used"])
+scale, ref, _ = common_scale(peaks[peaks.left_out.isna()],
+                             methods.set_index("method").method_id[REFERENCE_METHOD] if REFERENCE_METHOD else None)
 
 # ---- database ----------------------------------------------------------------------------------------------------------
 methods["column_temperature_c"] = methods["Column temperature target (C)"]
@@ -471,11 +552,21 @@ settings = pd.DataFrame(
       "method = t0 + extra volume / F (sheet Void time check)"],
      ["Injection front and end-of-run step", f"RT <= void + {FRONT_TOLERANCE_MIN:g} min, or apex leaving during the "
       "return", "left out as system signals" if NOT_DETECTED_OUT else "kept"],
+     ["Elution on the ramp only", int(off_ramp.sum()) if GRADIENT_ONLY else "kept",
+      "peaks left out because the apex left the column during the initial hold, the final hold or the return, where "
+      "the composition is not one the gradient chose" if GRADIENT_ONLY else
+      "every peak is kept, wherever in the program its apex left the column"],
+     ["Split repeated injections", f"{SPLIT_MIN:g} min" if SPLIT_MIN is not None else "averaged",
+      f"{len(split_note)} compound-method cells held injections further than {SPLIT_MIN:g} min apart; the group with "
+      "the most injections is the compound's peak, a tie decided on the common scale (sheet Split injections)"
+      if SPLIT_MIN is not None else "every injection is averaged, wherever it eluted"],
      ["Left out of the model", int(peaks.left_out.notna().sum()),
       "; ".join(x for x in ["SPE Screening Mix peaks of compounds with their own injection on the same method"
                             if SPE_MIX_OWN_FIRST else None,
                             f"peaks before {EARLY_RT_MIN:g} min",
                             "peaks at the injection front or the end-of-run step" if NOT_DETECTED_OUT else None,
+                            "peaks that left the column off the ramp" if GRADIENT_ONLY else None,
+                            "the losing group where repeated injections split" if SPLIT_MIN is not None else None,
                             f"compounds with repeated injections more than {OUTLIER_MIN:g} min apart on one method"
                             if OUTLIER_MIN is not None else None, "HILIC", "no structure"] if x)
       + " (sheet Left out of the model)"],
@@ -489,6 +580,10 @@ with pd.ExcelWriter(db.parent / "chromatography.xlsx") as xl:
     tables["lc_peaks"].merge(names.rename("method"), left_on="method_id", right_index=True).to_excel(
         xl, sheet_name="Peaks", index=False)
     sheet_scale.to_excel(xl, sheet_name="Common scale", index=False)
+    if len(split_note):
+        pd.DataFrame([(compounds.get(c), names[k], v) for (c, k), v in split_note.items()],
+                     columns=["compound", "method", "groups of injections"]).sort_values(
+            ["compound", "method"]).to_excel(xl, sheet_name="Split injections", index=False)
     left = peaks[peaks.left_out.notna()].assign(compound=lambda d: d.compound_id.map(compounds))
     left.groupby(["left_out", "compound"], dropna=False).agg(
         peaks=("data_file", "size"), data_files=("data_file", lambda f: "; ".join(sorted(set(f))))).reset_index() \
@@ -499,5 +594,7 @@ print(f"chromatography: {len(runs)} inlet rows -> {len(methods)} methods on {met
       f"{len(peaks)} peaks of {peaks.compound_id.nunique()} compounds ({len(unmatched)} peaks without a method); "
       f"model uses {int(peaks.left_out.isna().sum())} peaks of {peaks[peaks.left_out.isna()].compound_id.nunique()} "
       f"compounds ({int(reason.fillna('').str.startswith('SPE Screening Mix').sum())} SPE Screening Mix peaks and "
-      f"{int(early.sum())} peaks before {EARLY_RT_MIN:g} min left out; {len(outlier_where)} compounds for outliers); "
+      f"{int(early.sum())} peaks before {EARLY_RT_MIN:g} min left out; "
+      f"{int(off_ramp.sum()) if GRADIENT_ONLY else 0} peaks off the ramp; "
+      f"{len(split_note)} cells of split injections resolved; {len(outlier_where)} compounds for outliers); "
       f"reference method: {names[ref]}; {int(scale.used.sum())} methods on the common scale -> chromatography.xlsx")

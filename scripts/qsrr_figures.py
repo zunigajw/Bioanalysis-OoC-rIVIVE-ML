@@ -1,4 +1,4 @@
-"""QSRR figures from the saved results: the approved four-algorithm grid for every cluster set and every method, the
+"""QSRR figures from the saved results: the algorithm grid for every cluster set and every method, the
 peak window (the predicted apex against the observed peak, which is the acceptance test: a prediction is right when
 its apex falls inside the observed peak, the observed half-width being the tolerance), the algorithms and their
 composites compared across the sets, SHAP pooled and by cluster, the controls and the learning curves
@@ -9,11 +9,12 @@ Drawn from output/results.json and the saved tensors and predictions, so the fig
 again. Markers are bold, full-strength colors with a darker edge; 300 dpi. Every cluster set (chemometrics.SETS)
 gets its own figures, drawn on the same axis ranges; the bar charts compare their validation and test errors.
 
-What is drawn where. The grid keeps its approved four columns (chemometrics.ALGORITHMS: MLR, PLSR, SVR, RF) and is
+What is drawn where. The grid is seven columns wide - every algorithm fitted for retention
+(chemometrics.QSRR_ALGORITHMS: MLR, PLSR, SVR, RF, GBM, Symbolic Regression, Window) - and is
 drawn by plots.algorithm_grid: qsrr_model.py draws every method's grid the moment that method's models come back,
-so this script keeps those files (plots.clear_but_grids) and draws a grid itself only where none is on disk. GBM,
-the explicit equation and the Window network (chemometrics.EXTRA_ALGORITHMS, WINDOW_ALGORITHM), "Best of each
-method" and the consensus appear in the comparison and control figures and in the report's tables. Nothing indexes
+so this script keeps those files (plots.clear_but_grids) and draws a grid itself only where none is on disk.
+"Best of each method" and the consensus are composites rather than fitted algorithms, so they stay in the
+comparison and control figures and in the report's tables. Nothing indexes
 an algorithm by position: every series is named, and the saved predictions are read by name
 (<set>.<target index>.<algorithm>, .best, .consensus). The cluster design figures are not drawn here:
 chemometric_figures.py draws them once in Figures/Chemometrics/01 Cluster design, and this script copies their paths
@@ -39,7 +40,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt   # noqa: E402
 import numpy as np   # noqa: E402
-from chemometrics import (ALGORITHMS, QSRR_ALGORITHMS, ALGORITHM_COLORS, CLUSTER_COLORS, CONTROLS,  # noqa: E402
+from chemometrics import (QSRR_ALGORITHMS, ALGORITHM_COLORS, CLUSTER_COLORS, CONTROLS,  # noqa: E402
                           CONTROL_COLORS, ENDPOINTS, SETS, SET_COLORS, SHAP_CMAP, SHAP_TOP, SPLITS, STYLE,
                           cluster_handles, darker, endpoint_folder, swarm)
 from joblib import Parallel, delayed   # noqa: E402
@@ -250,12 +251,13 @@ def method_figures(s, entry, lo, hi):
         data = {}
         for p_ in SPLITS:
             sel = in_method & (split[s] == p_)
-            data[p_] = (y[sel, j], {a: saved[f"{s}.{i}.{a}"][sel] for a in ALGORITHMS}, y_low[sel, j],
+            data[p_] = (y[sel, j], {a: saved[f"{s}.{i}.{a}"][sel] for a in QSRR_ALGORITHMS}, y_low[sel, j],
                         y_high[sel, j], n_inj[sel], sets[s]["cluster"][sel])
         algorithm_grid(folder / f"{name}{GRID_SUFFIX}",
                        f"{shown}\n{SETS[s]} clusters: normalized % organic at the peak apex "
                        f"(best: {res['best_algorithm']})", data, lambda a, p_: algs[a]["metrics"][p_],
-                       "Observed normalized % organic", "Predicted normalized % organic")
+                       "Observed normalized % organic", "Predicted normalized % organic",
+                       algorithms=QSRR_ALGORITHMS)
     rel = f"{REL}/{FOLDER[s]}/Each method/{name}"
     files = {"figure": f"{rel}{GRID_SUFFIX}"}
     if not entry.get("shap"):   # SHAP is kept for the primary target only, and only when its model was fitted
@@ -319,12 +321,13 @@ for s in SETS:
         data = {}
         for p_ in SPLITS:
             sel = done & (split[s] == p_)
-            data[p_] = (y[sel, j], {a: saved[f"{s}.{i}.{a}"][sel] for a in ALGORITHMS}, y_low[sel, j],
+            data[p_] = (y[sel, j], {a: saved[f"{s}.{i}.{a}"][sel] for a in QSRR_ALGORITHMS}, y_low[sel, j],
                         y_high[sel, j], n_inj[sel], sets[s]["cluster"][sel])
         quantity = entry["name"][0].lower() + entry["name"][1:]
-        rel = f"{REL}/{FOLDER[s]}/{SETS[s]} clusters - {entry['short']} - 4 algorithms.png"
+        rel = f"{REL}/{FOLDER[s]}/{SETS[s]} clusters - {entry['short']}{GRID_SUFFIX}"
         algorithm_grid(ROOT / rel, f"{SETS[s]} clusters: {entry['name']}, all methods (each fitted separately)",
-                       data, lambda a, p_: algs[a]["metrics"][p_], f"Observed {quantity}", f"Predicted {quantity}")
+                       data, lambda a, p_: algs[a]["metrics"][p_], f"Observed {quantity}", f"Predicted {quantity}",
+                       algorithms=QSRR_ALGORITHMS)
         catalogue["sets"][s][t] = rel
         # The peak window: the predicted apex (best algorithm of each method) against the observed peak.
         if t == PRIMARY and entry.get("window"):

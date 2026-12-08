@@ -21,8 +21,12 @@ TENSORS := $(INPUTS)/train.safetensors $(INPUTS)/eval.safetensors
 IONIZATION := $(OUT)/ionization.safetensors
 CHEMBERTA  := $(OUT)/chemberta.safetensors
 CLINICAL   := $(OUT)/clinical_fu.safetensors
+# An outside retention database put into this project's feature space and target, for pretraining the retention
+# models. It reads the cluster design, so it is built after it, not beside ionization and ChemBERTa.
+MCMRT      := $(OUT)/mcmrt.safetensors
 CLUSTERS := $(OUT)/clusters.safetensors
-# Five clustering strategies per space, each a complete labelling: the figure draws them and strategy_models.py
+# The clustering strategies of each space, each a complete labelling with the number of clusters its own technique
+# chose: the figure draws them and strategy_models.py
 # scores every one of them on both endpoints, so the strategies are compared on prediction, not on geometry.
 DESIGNS  := $(OUT)/cluster_designs.safetensors
 STRATEGY := $(OUT)/strategy_models.json
@@ -48,6 +52,7 @@ FU_FIGURES := $(OUT)/figures_protein_binding.json
 # the transferred ones and scored on the same held-out rows. It reads both endpoints' results and writes into the
 # retention figures, so it runs after both model stages and after qsrr_figures.py, which clears that folder.
 TRANSFER := $(OUT)/transfer.json
+PHASE_TRANSFER := $(OUT)/phase_transfer.json
 # The censored fraction-unbound records read as bounds (a Tobit fit beside the least-squares fit). It writes into
 # the protein-binding figures, so it follows fu_figures.py, which clears that folder.
 TOBIT := $(OUT)/tobit.json
@@ -62,15 +67,16 @@ DB_CODE := $(addprefix scripts/,rdkit_features.py chembl.py ice.py chromatograph
 .PHONY: tensors clusters cluster_figures correlation_figures figure_index
 .PHONY: qsrr_tensors model figures report check working_spreadsheet
 .PHONY: fu_tensors fu_model fu_figures
-.PHONY: ionization chemberta clinical_fu cluster_designs strategy_models study_figures transfer tobit written_report
+.PHONY: ionization chemberta clinical_fu cluster_designs strategy_models study_figures transfer phase_transfer tobit
+.PHONY: written_report
 all: $(DB) $(TENSORS) $(IONIZATION) $(CHEMBERTA) $(CLUSTERS) $(DESIGNS) $(CLINICAL) $(CLUSTER_FIGURES) \
      $(CORRELATION_FIGURES) \
-     $(QSRR) $(RESULTS) $(FIGURES) $(FU) $(FU_RESULTS) $(FU_FIGURES) $(STRATEGY) $(TRANSFER) $(TOBIT) \
-     $(STUDY_FIGURES) $(REPORT) figure_index
+     $(QSRR) $(RESULTS) $(FIGURES) $(FU) $(FU_RESULTS) $(FU_FIGURES) $(STRATEGY) $(TRANSFER) $(PHASE_TRANSFER) \
+     $(TOBIT) $(STUDY_FIGURES) $(REPORT) figure_index
 
 # The one index of every figure, written last from the endpoint registry and what is on disk: Figures/00 Index.txt.
 figure_index: $(CLUSTER_FIGURES) $(CORRELATION_FIGURES) $(FIGURES) $(FU_FIGURES) $(STUDY_FIGURES) $(TRANSFER) \
-              $(TOBIT)
+              $(PHASE_TRANSFER) $(TOBIT)
 	$(PYTHON) scripts/figure_index.py
 
 # The study figures: the whole project read at once (both endpoints, the strategies, the design), drawn last.
@@ -86,6 +92,14 @@ $(TRANSFER): $(RESULTS) $(FU_RESULTS) $(FIGURES) $(FU_FIGURES) scripts/transfer.
 
 transfer:
 	$(PYTHON) scripts/transfer.py $(DB)
+
+# How far retention carries from one column to another, measured on the data alone: no model of this study is read,
+# so it does not wait on either endpoint. It does need MCMRT, for the alkyl-to-alkyl pairs it is compared against.
+$(PHASE_TRANSFER): $(DB) $(MCMRT) scripts/phase_transfer.py scripts/plots.py scripts/chemometrics.py
+	$(PYTHON) scripts/phase_transfer.py $(DB)
+
+phase_transfer:
+	$(PYTHON) scripts/phase_transfer.py $(DB)
 
 # The censored records fitted as bounds, read from the saved cluster models: fu_results.json is not changed.
 $(TOBIT): $(FU_RESULTS) $(FU_FIGURES) scripts/tobit.py scripts/plots.py
@@ -168,13 +182,26 @@ $(CLUSTERS): $(DB) $(IONIZATION) $(CHEMBERTA) scripts/clusters.py scripts/chemom
 clusters:
 	$(PYTHON) scripts/clusters.py $(DB)
 
-# The five strategies per space (PCA: Ward and k-means and their permutations; t-SNE and UMAP: HDBSCAN, a Gaussian
-# mixture, Leiden, and their permutations), every one a complete labelling of the compound list. No endpoint read.
+# The six strategies per space (PCA: Ward and k-means and their permutations; t-SNE and UMAP: HDBSCAN, a Gaussian
+# mixture, Leiden, and their permutations; and in every space the direct strategy, which does not cluster), every
+# one a complete labelling of the compound list. No endpoint read.
 $(DESIGNS): $(CLUSTERS) scripts/cluster_designs.py scripts/chemometrics.py
 	$(PYTHON) scripts/cluster_designs.py $(DB)
 
 cluster_designs:
 	$(PYTHON) scripts/cluster_designs.py $(DB)
+
+# MCMRT: an outside retention database (Zhang 2024, 343 molecules on 30 methods), put into this project's feature
+# space and target so a baseline fitted on it can be carried into the retention models. Needs the cluster design,
+# because the features it rebuilds are the ones clusters.py selected. Set CHEMBERTA_OFFLINE=1 for the local weights.
+# The spaces in the workbook's name are escaped, not quoted: make splits a prerequisite list on whitespace and does
+# not read quotes, so "data/MCMRT Supplementary Data 1-14.xlsx" was four prerequisites, the first of them a file
+# called "data/MCMRT that nothing builds. That stopped every target after it.
+$(MCMRT): $(DB) $(CLUSTERS) $(CHEMBERTA) scripts/mcmrt.py data/MCMRT\ Supplementary\ Data\ 1-14.xlsx
+	$(PYTHON) scripts/mcmrt.py $(DB)
+
+mcmrt:
+	$(PYTHON) scripts/mcmrt.py $(DB)
 
 # An outside clinical dataset: fraction unbound in special populations, used as an empirical bound on fu and as the
 # independent check on the charge classes ionization.py assigns. Nothing here is fitted.

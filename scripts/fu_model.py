@@ -1,5 +1,5 @@
 """Fraction unbound models for every cluster set (chemometrics.SETS: PCA, t-SNE, UMAP, Tanimoto t-SNE) ->
-fu_results.json, predictions, and each set's four-algorithm grid the moment its models are in.
+fu_results.json, predictions, and each set's algorithm grid the moment its models are in.
 
 Every cluster set has its own split (70 / 15 / 15 inside each cluster of the design) and so its own models: x = the RDKit
 descriptors, y = log10 of the fraction unbound in plasma measured in vitro. Algorithms (models.py): MLR on the principal
@@ -14,8 +14,9 @@ best algorithm has the lowest out-of-fold RMSE on the train compounds. 95% predi
 conformal quantile of the absolute validation residuals; its coverage is counted on test. SHAP per cluster for the
 best algorithm (models.shap_values), and one model of its own per cluster large enough to carry one.
 
-The pool hands each result back as it finishes; once a set's four grid algorithms are in, its approved grid is drawn
-into Figures/Protein-Binding (plots.algorithm_grid, the function fu_figures.py uses; it keeps the file).
+The pool hands each result back as it finishes; once every algorithm of a set's grid is in (models.GRIDS: six, the
+Window model being retention's alone), its approved grid is drawn into Figures/Protein-Binding
+(plots.algorithm_grid, the function fu_figures.py uses; it keeps the file).
 
 Prediction group: every compound of the list without an in vitro value is predicted by the models of each cluster set.
 
@@ -37,7 +38,7 @@ import numpy as np
 import pandas as pd
 import torch
 from applicability import Domain, accuracy_inside, coverage
-from chemometrics import (ALGORITHMS, CONTROL_PROPERTIES, CONTROLS, ENDPOINTS, OECD_PRINCIPLES, SETS, VIF_CLEAN,
+from chemometrics import (ALL_ALGORITHMS, CONTROL_PROPERTIES, CONTROLS, ENDPOINTS, OECD_PRINCIPLES, SETS, VIF_CLEAN,
                           endpoint_folder, label, measured_only)
 from equation import complexity
 from joblib import Parallel, delayed
@@ -45,7 +46,7 @@ from models import GRIDS, LEARNING_FRACTIONS, MIN_GROUPS, N_TREES, N_TREES_CV, P
 from models import (TOP_FEATURES, WORKERS, consensus_weights, database, grid, interval, make, pick_best, predict,
                     select_score, weighted_consensus)
 from models import metrics as plain_metrics
-from models import shap_values, tidy, write_workbook
+from models import shap_values, tidy, training_curve, watch, watch_curve, write_workbook
 from plots import GRID_SUFFIX, algorithm_grid
 from selection import choose_size, select, vif
 from validation import (criteria, dataset_size, endpoint_quality, friedman, gap, leave_one_cluster_out, q2,
@@ -182,9 +183,15 @@ def fit_task(s, algorithm):
         print(f"[{SETS[s]} | {algorithm}] chosen {best}: out-of-fold RMSE {cv_rmse:.4f}", flush=True)
     else:
         cv_rmse, best, oof_best = None, settings[0], None
-    model = make(algorithm, best).fit(x_tr, y_tr)
-    # Learning curve: the chosen setting refitted on a growing share of the train compounds, scored on validation.
+    # The one fit of this algorithm that is reported, and so the one followed while it trains: the fits above are the
+    # cross-validation folds, settings x folds of them in each of a dozen workers.
+    with watch(SETS[s]):
+        model = make(algorithm, best).fit(x_tr, y_tr)
     val_idx, curve = idx["validation"], []
+    held = (x_all[np.ix_(val_idx, cols)], y_all[val_idx]) if len(val_idx) else None
+    step_curve = training_curve(algorithm, model, x_tr, y_tr, held)
+    watch_curve(SETS[s], algorithm, step_curve)
+    # Learning curve: the chosen setting refitted on a growing share of the train compounds, scored on validation.
     order = np.random.default_rng(SEED).permutation(len(tr))
     for frac in LEARNING_FRACTIONS:
         n_take = max(5, int(round(frac * len(tr))))
@@ -223,6 +230,7 @@ def fit_task(s, algorithm):
             "complexity": complexity(model, algorithm), "equation": written,
             "cross_validation": "leave one compound group out" if n_folds == n_groups else f"{n_folds} folds",
             "metrics": m, "per_cluster": per_cluster, "pred": pred, "learning_curve": curve,
+            "training_curve": step_curve,
             "new": predict(model, x_new[:, cols]) if len(new) else np.array([]),
             "q2": q2_train, "out_of_fold": oof_best,
             "acceptability": {p_: criteria(y_all[idx[p_]], pred[idx[p_]], q2_train, train_observed=y_tr)
@@ -353,27 +361,27 @@ def cluster_task(s, c):
 
 
 def set_figure(s, fits):
-    """The approved four-algorithm grid of one set, drawn the moment its four grid algorithms are in: the function
-    fu_figures.py uses, into the file fu_figures.py keeps."""
+    """The grid of one set, every algorithm fitted for this endpoint in its own column, drawn the moment they are
+    all in: the function fu_figures.py uses, into the file fu_figures.py keeps."""
     y_low, y_high, n_rec = rows["y_low"][:, j_target], rows["y_high"][:, j_target], rows["n_records"]
     data = {}
     for p_ in SPLITS:
         sel = split[s] == p_
-        data[p_] = (y_all[sel], {a: fits[a]["pred"][sel] for a in ALGORITHMS}, y_low[sel], y_high[sel], n_rec[sel],
-                    cluster[s][sel])
+        data[p_] = (y_all[sel], {a: fits[a]["pred"][sel] for a in ALL_ALGORITHMS}, y_low[sel], y_high[sel],
+                    n_rec[sel], cluster[s][sel])
     path = FIG / f"{SETS[s]}{GRID_SUFFIX}"
     algorithm_grid(path, f"{SETS[s]} clusters: {PRIMARY}, all compounds together", data,
                    lambda a, p_: fits[a]["metrics"][p_], f"Measured {PRIMARY}", f"Predicted {PRIMARY}",
                    axis=ENDPOINT["axis"], point=14, bar_width=0.6, bar_alpha=0.5, bars="Lowest to highest record",
-                   none="compounds", spines=True)
+                   none="compounds", spines=True, algorithms=ALL_ALGORITHMS)
     print(f"[{SETS[s]}] figure -> {path.relative_to(ROOT).as_posix()}", flush=True)
 
 
 # One dispatch for everything, largest job first. Three separate Parallel calls in a row put a barrier after each:
 # the pooled fits had to all finish before the first cluster fit could start, and inside each batch the cores sat
 # idle while the one slow job on the slowest core finished. One pool with the long jobs at the front keeps every
-# worker busy until the queue is empty. Results come back as they finish; a set's grid is drawn as soon as its four
-# grid algorithms are in, and the results are then read by name, so nothing depends on the order of arrival.
+# worker busy until the queue is empty. Results come back as they finish; a set's grid is drawn as soon as every
+# algorithm of the grid is in, and the results are then read by name, so nothing depends on the order of arrival.
 COST = {"RF": 5, "GBM": 5, "SVR": 4, "Symbolic Regression": 3, "PLSR": 1, "MLR": 1}
 jobs = [(COST[a] * 10_000, fit_task, (s, a)) for s in SETS for a in GRIDS]
 jobs += [(int((cluster[s] == c).sum()) * len(GRIDS), cluster_task, (s, int(c)))
@@ -385,7 +393,7 @@ with Parallel(n_jobs=WORKERS, return_as="generator_unordered") as pool:
     for o in pool(delayed(fn)(*args) for _, fn, args in jobs):
         if "algorithm" in o:
             by_set[o["set"]][o["algorithm"]] = o
-            if all(a in by_set[o["set"]] for a in ALGORITHMS):
+            if all(a in by_set[o["set"]] for a in ALL_ALGORITHMS):
                 set_figure(o["set"], by_set[o["set"]])
         elif "cluster" in o:
             cluster_models[o["set"]][o["cluster"]] = o
@@ -453,6 +461,7 @@ for s in SETS:
                            "cross_validation": o["cross_validation"], "metrics": o["metrics"],
                            "per_cluster": o["per_cluster"], "prediction_interval_half_width": q,
                            "test_coverage": covered, "learning_curve": o["learning_curve"],
+                           "training_curve": o["training_curve"],
                            "q2": o["q2"], "acceptability": o["acceptability"], "balance": o["balance"],
                            "complexity": o["complexity"], "equation": o["equation"]})
         saved[f"{s}.{a}"] = o["pred"].astype(np.float32)
@@ -495,6 +504,7 @@ for s in SETS:
                                                                  consensus[(split[s] == p_) & (cluster[s] == c)])
                                             for c in sorted(np.unique(cluster[s]))} for p_ in SPLITS},
                        "prediction_interval_half_width": None, "test_coverage": None, "learning_curve": [],
+                       "training_curve": None,
                        "q2": consensus_q2, "complexity": complexity(None, "Consensus"), "equation": None,
                        "acceptability": {p_: criteria(y_all[split[s] == p_], consensus[split[s] == p_], consensus_q2,
                                                       train_observed=y_all[split[s] == "train"])

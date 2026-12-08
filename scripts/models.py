@@ -12,13 +12,22 @@ retention only the Window network (WindowNet), which reports the normalized % or
 on a band loss against the observed peak. Every algorithm is wrapped in a TransformedTargetRegressor so that SHAP can
 be given back in the units of the target.
 
-Grids: GRIDS is the six-algorithm grid of the fraction unbound; GRIDS_QSRR widens SVR and adds the Window model;
-GRIDS_STRATEGY is the small grid that runs inside every cluster of every clustering strategy.
+Grids: GRIDS is the six-algorithm grid of the fraction unbound, and GRIDS_QSRR widens SVR and adds the Window
+model for retention. Two grids, one per endpoint, and every stage uses the one its endpoint uses - including
+strategy_models.py, which used to carry a narrower third grid of its own and so scored the design clustering
+differently from the stage that reports it.
+
+Watching a fit (watch, training_curve): two of the algorithms are trained in steps and can be followed while they
+run, the Window network over its epochs and boosting over its trees. A model script wraps the one fit it reports in
+`with models.watch(label):` and those two then print their progress; every other fit stays quiet, because the folds
+are fitted in a worker pool and a print from each would interleave into nothing readable. training_curve() reads the
+same history back off the fitted model for the figures. The algorithms solved in one shot have no such history and
+report the learning curve against the number of train rows instead.
 """
 import itertools
 import math
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 import numpy as np
 import pandas as pd
@@ -37,6 +46,8 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVR
 
 SEED = 42
+WATCHING = None            # the label of the fit being followed, set by watch(); None keeps every model quiet
+WATCH_EVERY = 25           # epochs between the Window network's progress lines while it is being watched
 N_TREES, N_TREES_CV = 300, 100          # trees of the reported forest / boosting, and of every cross-validation fit
 MLR_VARIANCE, MLR_MAX_COMPONENTS = 0.95, 15
 PI_LEVEL = 0.95                          # the conformal prediction interval
@@ -73,13 +84,6 @@ GRIDS_QSRR = {**GRIDS,
               "SVR": {"C": [1, 10, 100], "gamma": ["scale", 0.003], "epsilon": [0.05, 0.1]},
               # The Window network: the width of its hidden layers is the one setting the folds choose.
               "Window": {"hidden": [16, 32]}}
-# Small enough to run inside every cluster of every strategy (6 algorithms x 16 designs x up to 20 clusters).
-GRIDS_STRATEGY = {"MLR": {"variance": [0.90]},
-                  "PLSR": {"n_components": [2, 4, 8]},
-                  "SVR": {"C": [1.0, 10.0], "gamma": ["scale"], "epsilon": [0.1]},
-                  "RF": {"max_features": ["sqrt"], "min_samples_leaf": [3, 5], "max_depth": [12]},
-                  "GBM": {"learning_rate": [0.05, 0.1], "max_leaf_nodes": [7, 15], "max_depth": [4]},
-                  "Symbolic Regression": {"max_terms": [4, 8]}}
 SPREAD_FLOOR = 0.002   # the replicate injection spread below which a row is not weighted any higher (noise floor)
 
 
@@ -104,6 +108,18 @@ class Components(BaseEstimator, TransformerMixin):
 
     def transform(self, x):
         return self.pca_.transform(x)[:, :self.k_]
+
+
+@contextmanager
+def watch(label):
+    """Inside this block the models trained in steps print their progress under `label`. Wrap it around a fit in the
+    main process only: the cross-validation folds run in a worker pool, where each fit would print over the others."""
+    global WATCHING
+    WATCHING = label
+    try:
+        yield
+    finally:
+        WATCHING = None
 
 
 class SizedGBM(HistGradientBoostingRegressor):
@@ -190,11 +206,23 @@ class WindowNet(BaseEstimator, RegressorMixin):
                                   torch.nn.Linear(self.hidden, self.hidden), torch.nn.SiLU(),
                                   torch.nn.Linear(self.hidden, 2))
         opt = torch.optim.Adam(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
-        for _ in range(self.epochs):
+        # The history of the fit, kept because the loss is the only window onto a network's training: the band loss it
+        # is actually minimizing, and beside it the apex error in the target's own units, which is what the model is
+        # judged on. Two floats an epoch, so it costs nothing and training_curve() reads it back for the figures.
+        self.loss_, self.apex_rmse_ = [], []
+        have = y[:, 0] >= 0
+        for e in range(self.epochs):
             opt.zero_grad()
             apex, half = self.heads(net(x))
-            self.loss(apex, half, y[:, 0], y[:, 1], w, sa, sh).backward()
+            value = self.loss(apex, half, y[:, 0], y[:, 1], w, sa, sh)
+            value.backward()
             opt.step()
+            self.loss_.append(float(value))
+            self.apex_rmse_.append(float(torch.sqrt(((apex[have] - y[have, 0]) ** 2).mean())) if have.any()
+                                   else float("nan"))
+            if WATCHING and ((e + 1) % WATCH_EVERY == 0 or e == 0):
+                print(f"      {WATCHING} | Window epoch {e + 1:4d}/{self.epochs}  band loss {self.loss_[-1]:.5f}  "
+                      f"train apex RMSE {self.apex_rmse_[-1]:.4f}", flush=True)
         self.net_ = net.eval()
         self.n_features_in_ = int(x.shape[1])
         return self
@@ -244,6 +272,53 @@ def grid(algorithm, n_features, n_fit, grids=GRIDS):
     cap = max(1, min(n_features, n_fit - 1))
     capped = [{k: (min(v, cap) if k == "n_components" else v) for k, v in s.items()} for s in settings]
     return [dict(t) for t in dict.fromkeys(tuple(s.items()) for s in capped)]
+
+
+def training_curve(algorithm, model, x_fit, y_fit, held=None, clip=None):
+    """How a fit improved while it was being trained, for the two algorithms trained in steps.
+
+    The Window network gives the band loss it minimizes and the apex RMSE on the rows it is fitted on, at every
+    epoch. Boosting gives the RMSE after every tree, on the rows fitted and, where `held` is an (x, y) pair, on rows
+    it never saw, which is where the two curves part and the model begins memorizing. Both are returned in the
+    target's own units. Every other algorithm is solved in one shot, has no history to show, and returns None."""
+    inner = model.regressor_.named_steps["model"]
+    if algorithm == "Window":
+        return {"step": "epoch", "loss": [round(v, 6) for v in inner.loss_],
+                "fit_rmse": [round(v, 6) for v in inner.apex_rmse_], "held_rmse": None}
+    if algorithm != "GBM":
+        return None
+    # The pipeline's own steps first, then the boosting rounds; the target comes back out of its scaler, so the
+    # numbers on the axis are the ones every other metric in the report is quoted in.
+    def through(x):
+        for _, step in model.regressor_.steps[:-1]:
+            x = step.transform(x)
+        return x
+
+    def staged(x, obs):
+        obs = np.asarray(obs, dtype=np.float64).ravel()
+        out = []
+        for p in inner.staged_predict(through(x)):
+            p = model.transformer_.inverse_transform(np.asarray(p).reshape(-1, 1)).ravel()
+            out.append(round(rmse(obs, p if clip is None else np.clip(p, *clip)), 6))
+        return out
+
+    return {"step": "tree", "loss": None, "fit_rmse": staged(x_fit, y_fit),
+            "held_rmse": staged(*held) if held is not None and len(held[1]) else None}
+
+
+def watch_curve(label, algorithm, curve, at=(1, 5, 10, 25, 50, 100, 200, 300)):
+    """One line putting a training curve into the log at a few step counts. The whole curve is hundreds of numbers
+    and goes to the figures; this is what makes the run readable while it is happening. Boosting is printed here
+    rather than through its own verbose setting, which writes a line per tree in each of a dozen workers at once."""
+    if not curve:
+        return
+    held, fit_ = curve.get("held_rmse"), curve.get("fit_rmse") or []
+    steps = [n for n in at if n <= len(fit_)]
+    if not steps:
+        return
+    print(f"      {label} | {algorithm} training curve, RMSE after n {curve['step']}s: "
+          + ", ".join(f"{n}: {fit_[n - 1]:.4f}" + ("" if held is None else f"/{held[n - 1]:.4f}") for n in steps)
+          + ("" if held is None else "  (fitted/held out)"), flush=True)
 
 
 def predict(model, x, clip=None):

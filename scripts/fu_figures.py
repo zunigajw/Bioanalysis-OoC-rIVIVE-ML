@@ -1,4 +1,4 @@
-"""Protein binding figures from the saved results: the approved four-algorithm grid, the six algorithms and their
+"""Protein binding figures from the saved results: the algorithm grid, the six algorithms and their
 consensus compared, SHAP, the controls, the learning curves and the training diagnostics -> Figures/Protein-Binding.
 
 Drawn from output/fu_results.json and the saved tensors and predictions, so the figures are redrawn without fitting
@@ -7,8 +7,10 @@ chemometric_figures.py draws them once in "Figures/Chemometrics/01 Cluster desig
 from output/figures_clusters.json into its own catalogue, so protein_binding.typ finds them under the key it always read,
 and draws them first if that file is not there yet. Every algorithm keeps the color it has in every other figure
 (chemometrics.ALGORITHM_COLORS); the controls are black and grey, so a control never reads as an algorithm. The grid
-keeps its approved four columns (chemometrics.ALGORITHMS); GBM and the equation (EXTRA_ALGORITHMS) and the consensus
-appear in the comparison, control and learning-curve figures, and nothing indexes an algorithm by position.
+is six columns wide - every algorithm fitted for this endpoint (chemometrics.ALL_ALGORITHMS: MLR, PLSR, SVR, RF, GBM,
+Symbolic Regression). Retention's grid has a seventh, the Window model, which needs a peak width that a fraction
+unbound has not. The consensus is a composite rather than a fitted algorithm, so it stays in the comparison,
+control and learning-curve figures, and nothing indexes an algorithm by position.
 
 Input : output/fu_results.json, output/fu_pca.safetensors, fu_tsne.safetensors, fu_umap.safetensors,
         fu_compounds.safetensors, fu_predictions.safetensors, clusters.safetensors, figures_clusters.json
@@ -25,7 +27,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt   # noqa: E402
 import numpy as np   # noqa: E402
-from chemometrics import (ALGORITHMS, ALL_ALGORITHMS, ALGORITHM_COLORS, CLUSTER_COLORS, CONTROLS,  # noqa: E402
+from chemometrics import (ALL_ALGORITHMS, ALGORITHM_COLORS, CLUSTER_COLORS, CONTROLS,  # noqa: E402
                           CONTROL_COLORS, ENDPOINTS, SETS, SET_COLORS, SHAP_CMAP, SHAP_TOP, SPLITS, STYLE, darker,
                           endpoint_folder, measured_only, swarm)
 from matplotlib.cm import ScalarMappable   # noqa: E402
@@ -163,17 +165,17 @@ for s in SETS:
     data = {}
     for p_ in SPLITS:
         sel = split[s] == p_
-        data[p_] = (y[sel], {a: saved[f"{s}.{a}"][sel] for a in ALGORITHMS}, y_low[sel], y_high[sel], n_rec[sel],
+        data[p_] = (y[sel], {a: saved[f"{s}.{a}"][sel] for a in ALL_ALGORITHMS}, y_low[sel], y_high[sel], n_rec[sel],
                     sets[s]["cluster"][sel])
     rel = f"{FOLDER}/{SETS[s]}{GRID_SUFFIX}"
-    # fu_model.py drew the grid the moment the set's four grid algorithms were in; it is drawn here only when it is
+    # fu_model.py drew the grid the moment the set's algorithms were in; it is drawn here only when it is
     # not on disk (a figures run without the model stage's files). Same style either way: the endpoint's fixed axis,
     # small points, light bars, each panel's frame in its algorithm's color.
     if not (ROOT / rel).exists():
         algorithm_grid(ROOT / rel, f"{SETS[s]} clusters: {QUANTITY}, all compounds together", data,
                        lambda a, p_: algs[a]["metrics"][p_], f"Measured {QUANTITY}", f"Predicted {QUANTITY}",
                        axis=AXIS, point=14, bar_width=0.6, bar_alpha=0.5, bars="Lowest to highest record",
-                       none="compounds", spines=True)
+                       none="compounds", spines=True, algorithms=ALL_ALGORITHMS)
     catalogue["sets"][s] = rel
     catalogue["shap_by_cluster"][s] = shap_by_cluster(s)
 

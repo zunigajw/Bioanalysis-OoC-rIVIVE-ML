@@ -1,10 +1,14 @@
 """The figures a model stage draws while it fits, shared with the figure scripts that redraw everything else.
 
-The approved four-algorithm grid (MLR, PLSR, SVR, RF as columns; train, validation, test as rows) is drawn by
-qsrr_model.py the moment a method's models come back from the pool, and by fu_model.py the moment a set's four
-grid algorithms are in, so the figures appear as the calculations complete instead of after the whole stage. The
+The algorithm grid (one column per algorithm; train, validation, test as rows) is drawn by qsrr_model.py the moment
+a method's models come back from the pool, and by fu_model.py the moment a set's algorithms are in, so the figures
+appear as the calculations complete instead of after the whole stage. The
 figure scripts (qsrr_figures.py, fu_figures.py) call the same function for everything they draw themselves and keep
 the grids the model stage left on disk, so a grid is never drawn twice and is the same whichever script drew it.
+
+Each endpoint passes every algorithm it fits, so the grid is seven columns wide for retention and six for the
+fraction unbound; the count differs only because the Window model needs a peak width, which a fraction unbound
+has not.
 """
 import re
 import textwrap
@@ -16,7 +20,9 @@ import numpy as np   # noqa: E402
 from chemometrics import ALGORITHMS, ALGORITHM_COLORS, CLUSTER_COLORS, SPLITS, STYLE   # noqa: E402
 from matplotlib.lines import Line2D   # noqa: E402
 
-GRID_SUFFIX = " - 4 algorithms.png"   # how every grid file ends: what the figure scripts keep rather than redraw
+GRID_SUFFIX = " - algorithm grid.png"   # how every grid file ends: what the figure scripts keep rather than redraw.
+#   Not a count any more: the grid is as wide as the endpoint has algorithms (seven for retention, six for the
+#   fraction unbound), so one name serves both instead of each endpoint spelling its own number into its filenames.
 
 
 def method_file_name(method_id, name):
@@ -56,21 +62,28 @@ def headline(fig, title, note=None, pad=0.012, size=19, note_size=12.5):
 
 
 def algorithm_grid(path, title, data, metrics_of, xlabel, ylabel, axis=None, point=42, bar_width=1.0, bar_alpha=0.9,
-                   bars="Lowest to highest injection", none="samples", spines=False):
-    """The approved grid: the four algorithms of chemometrics.ALGORITHMS (columns) x train, validation, test (rows):
-    filled circles colored by cluster, dashed 1:1 line, bold title with R2, RMSE and MAE; bars span the repeated
-    measurements. data[split] = (observed, {algorithm: predicted}, lowest, highest, repeats, clusters);
+                   bars="Lowest to highest injection", none="samples", spines=False, algorithms=None):
+    """The grid: one column per algorithm x train, validation, test (rows): filled circles colored by cluster, dashed
+    1:1 line, bold title with R2, RMSE and MAE; bars span the repeated measurements.
+    data[split] = (observed, {algorithm: predicted}, lowest, highest, repeats, clusters);
     metrics_of(algorithm, split) -> that panel's metrics. Each panel takes its own axis range unless `axis` fixes one
     for all (a prediction beyond it is drawn at its edge); `spines` colors each panel's frame in its algorithm's color.
-    The extra algorithms are compared in the bar charts, so this layout keeps its columns."""
+
+    `algorithms` names the columns and defaults to chemometrics.ALGORITHMS. Every endpoint passes every algorithm it
+    fits (20261207): retention seven, fraction unbound six, rather than the four this grid used to show with the rest
+    visible only in the bar charts - an algorithm that is scored but never drawn against the observations cannot be
+    read for curvature, spread or the points it misses."""
     plt.rcParams.update(STYLE)
-    # One x-label and one y-label for the whole grid (every panel shares them): a label under each of twelve panels
-    # at the slide-ready type size ran into its neighbours, as did the bold metrics line, which is why it is 12.5 pt.
-    fig, axes = plt.subplots(len(SPLITS), len(ALGORITHMS), figsize=(17, 12.5))
+    algorithms = ALGORITHMS if algorithms is None else list(algorithms)
+    # One x-label and one y-label for the whole grid (every panel shares them): a label under each panel at the
+    # slide-ready type size ran into its neighbours, as did the bold metrics line, which is why it is 12.5 pt.
+    # 4.25 in per column and 12.5 in for the three rows are the approved four-column figure's own panel geometry, so
+    # a wider grid adds columns at that size instead of shrinking the panels and the type inside them.
+    fig, axes = plt.subplots(len(SPLITS), len(algorithms), figsize=(4.25 * len(algorithms), 12.5), squeeze=False)
     shown = set()
     for row, p_ in enumerate(SPLITS):
         obs, preds, low, high, n, clusters = data[p_]
-        for col, algorithm in enumerate(ALGORITHMS):
+        for col, algorithm in enumerate(algorithms):
             ax = axes[row, col]
             p = preds[algorithm]
             m = metrics_of(algorithm, p_)

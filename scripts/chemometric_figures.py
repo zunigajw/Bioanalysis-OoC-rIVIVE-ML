@@ -245,8 +245,9 @@ EQUATIONS = [
      "$T_b$ one regression tree, grown on a bootstrap sample of the train compounds and allowed to\n"
      "split on a random share of the features at each node.  Averaging $B$ such trees cancels the\n"
      "variance of any single one."),
-    # The two algorithms fitted beside the approved four (chemometrics.EXTRA_ALGORITHMS) and their consensus: they
-    # appear in the metrics and the comparison figures, so the reader needs their functions here too.
+    # The two algorithms fitted beside the four of his methodology (chemometrics.EXTRA_ALGORITHMS) and their
+    # consensus: they appear in the grid, the metrics and the comparison figures, so the reader needs their
+    # functions here too.
     ("GBM  -  gradient-boosted trees", ALGORITHM_COLORS["GBM"],
      r"$\hat{y}(z) \; = \; \bar{y} \, + \, \nu \sum_{m=1}^{M} h_m(z) \,, \qquad M = 300$",
      "$h_m$ one shallow regression tree, fitted to the residuals the $m - 1$ trees before it left behind,\n"

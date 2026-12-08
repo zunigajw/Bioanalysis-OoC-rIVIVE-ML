@@ -79,7 +79,7 @@ jobs:
             output/*.xlsx
 
   clusters:
-    name: "4. Cluster design: one design per space, five strategies, Figures/Chemometrics (clusters.py, cluster_designs.py, chemometric_figures.py, correlation_figures.py)"
+    name: "4. Cluster design: property and modifier matrices, six strategies, Figures/Chemometrics (clusters.py, cluster_designs.py, chemometric_figures.py, correlation_figures.py)"
     needs: inputs
     runs-on: ubuntu-24.04
     steps:

@@ -2,12 +2,15 @@
 
 What this answers. The cluster designs have been compared on silhouettes and on how much they agree with each
 other, and that comparison cannot say whether a model built inside one of them predicts anything better. This
-stage asks the endpoint instead. For each of the five strategies in each space (cluster_designs.py), every
-algorithm is fitted inside every cluster on that cluster's train rows alone - its own feature selection, its own
-cross-validated settings - the best by cross-validated RMSE is kept, and the cluster's validation and test rows are
-scored with it. A pooled model (every cluster as one) is fitted the same way beside it, so each strategy carries
-two numbers: what its clusters did locally, and what ignoring them did. A strategy whose local models beat the
-pooled one is organising the compounds in a way the endpoint responds to; one that does not is a picture.
+stage asks the endpoint instead. For each strategy of each space (cluster_designs.py), with the number of clusters
+that strategy's own technique chose, every algorithm is fitted inside every cluster on that cluster's train rows
+alone - its own feature selection, its own cross-validated settings - the best by cross-validated RMSE is kept, and
+the cluster's validation and test rows are scored with it. The last strategy of every space is the direct one: no
+clustering, one model on the whole space. That is the global model the clustered strategies have to beat, and it is
+fitted once per space and endpoint and used both as the direct strategy's own score and as the line every other
+strategy is measured against. So each clustered strategy carries two numbers: what its clusters did locally, and
+what ignoring them did on the same rows. A strategy whose local models beat the global one is organising the
+compounds in a way the endpoint responds to; one that does not is a picture.
 
 Posterior-weighted predictions. The design of a manifold space is a Gaussian mixture, and a mixture gives every
 compound a membership in every cluster, not one label. Where the design's clusters have local models, a second
@@ -28,8 +31,11 @@ signal only once the methods are pooled (inside one method they are constants). 
 and a cluster of one method 35, which is not a training set; pooled, a cluster holds a few hundred. Censored
 injections (a normalized composition of 0 or 1) are already NaN in the target and are left out of every fit.
 
-The algorithms, their grid (models.GRIDS_STRATEGY, small enough to run inside every cluster of every strategy) and
-the feature selection are the endpoint models' own (models.py, selection.py).
+The algorithms, their grid and the feature selection are the endpoint models' own (models.py, selection.py): the
+fraction unbound is scored with models.GRIDS and retention with models.GRIDS_QSRR, the same grids and the same 300
+trees their own stages use. There is no smaller grid here. One used to exist, so that a few hundred local fits
+would cost less, and it meant the design strategy was fitted on a narrow grid here and the full one in fu_model.py:
+the same clustering carried two different numbers and only the weaker could be compared with the other strategies.
 
 Input : output/cluster_designs.safetensors, output/clusters.safetensors (the mixture posteriors), output/fu_<set>
         and output/qsrr_<set>.safetensors for every set, the database (stationary phase per method)
@@ -51,8 +57,8 @@ import pandas as pd   # noqa: E402
 from chemometrics import SETS, STYLE, measured_only, shared_folder   # noqa: E402
 from joblib import Parallel, delayed   # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
-from models import GRIDS_STRATEGY as GRIDS   # noqa: E402
-from models import SEED, WORKERS, database, grid, make, predict, rmse, select_score   # noqa: E402
+from models import GRIDS, GRIDS_QSRR, N_TREES, SEED, WORKERS   # noqa: E402
+from models import database, grid, make, predict, rmse, select_score   # noqa: E402
 from safetensors import safe_open   # noqa: E402
 from safetensors.numpy import load_file   # noqa: E402
 from selection import choose_size, select   # noqa: E402
@@ -63,9 +69,12 @@ from threadpoolctl import threadpool_limits   # noqa: E402
 warnings.filterwarnings("ignore")
 MIN_TRAIN = 40            # a cluster with fewer train rows is scored by the pooled model and reported as such
 N_FOLDS = 5
-N_TREES = 150             # trees of the forest and the boosting inside a cluster: enough for a few hundred rows
 MIN_POSTERIOR = 0.5       # the covered membership a row needs before the posterior-weighted prediction replaces the pooled one
-POOLED = "(pooled: every cluster as one)"
+# The direct strategy of every space (cluster_designs.direct) is one group holding every compound, so its one local
+# model is the pooled model of that space: the same rows, the same features, the same fit. It is fitted once, under
+# this key, and reported as the direct strategy rather than as a baseline of its own, so no bar of the figure is
+# drawn twice and each strategy of a space is one row.
+DIRECT = "Direct (no clustering)"
 DESIGN_MIXTURE = "Gaussian mixture (the design)"            # the strategy whose posteriors clusters.py saved
 WEIGHTED = "Gaussian mixture, posterior-weighted"           # its second score: the local models blended by membership
 # Feature selection is the endpoint models' own (selection.py): Elastic Net ranking after a collinearity filter,
@@ -73,9 +82,23 @@ WEIGHTED = "Gaussian mixture, posterior-weighted"           # its second score: 
 # and - in the cross-validation that picks the algorithm below - the selection redone on each fold's fitting rows
 # alone, so no held-out row of any fold ever influences the features the model is scored with. The final model is
 # then given the selection made once on all train rows at the winning count.
-ENDPOINTS = {"fu": {"file": "fu_{s}.safetensors", "target": "log10 fraction unbound",
+#
+# Each endpoint is scored with the grid its own stage uses, not with a smaller one. This stage used to carry a grid
+# of its own (models.GRIDS_STRATEGY), narrower than GRIDS and with 150 trees instead of 300, to keep the cost down
+# across every cluster of every strategy. That made the comparison unreadable where it mattered most: the design
+# strategy was fitted here on the small grid and in fu_model.py on the full one, so the same clustering carried two
+# different numbers, and only the weaker of the two could be compared with the other strategies. One grid per
+# endpoint, used by every stage, is the whole point of the comparison.
+#
+# The Window model is not here. It is the band model of a single LC method (models.WindowNet: an apex and a
+# half-width against one gradient), and this stage pools every method together with a stationary-phase indicator,
+# where a band has no single width to be trained against. Retention's strategy comparison is therefore the six
+# algorithms of GRIDS with the wider SVR of GRIDS_QSRR; the Window model is scored per method in qsrr_model.py.
+QSRR_GRIDS = {a: p for a, p in GRIDS_QSRR.items() if a != "Window"}
+ENDPOINTS = {"fu": {"file": "fu_{s}.safetensors", "target": "log10 fraction unbound", "grids": GRIDS,
                     "label": "Fraction unbound in plasma (log10)", "folder": "Protein-Binding"},
              "qsrr": {"file": "qsrr_{s}.safetensors", "target": "normalized % organic, peak apex",
+                      "grids": QSRR_GRIDS,
                       "label": "Retention: normalized % organic at the apex", "folder": "RT"}}
 
 db = Path(sys.argv[1])
@@ -105,13 +128,20 @@ def draw_figures(summary):
         return None if x is None or (isinstance(x, float) and np.isnan(x)) else float(x)
 
     for endpoint, spec in ENDPOINTS.items():
-        fig, axes = plt.subplots(1, len(SETS), figsize=(6.3 * len(SETS), 6.8))
         part = summary[summary.endpoint == spec["label"]]
+        # The panels are as tall as the space with the most strategies needs. The spaces no longer carry the same
+        # number of them (a manifold space has the plain technique as well, and the mixture carries its weighted
+        # score), so a fixed height squeezed the rows of whichever panel had most.
+        tallest = max([int((part.space == name).sum()) for name in SETS.values()] + [6])
+        fig, axes = plt.subplots(1, len(SETS), figsize=(6.3 * len(SETS), max(6.8, 1.05 * tallest + 2.0)))
         for ax, (s, space_name) in zip(axes, SETS.items()):
             q = part[part.space == space_name].set_index("strategy")
-            names = [n for n in q.index if n != POOLED]   # the space's strategies, the weighted score among them
+            names = list(q.index)   # the space's strategies, the weighted score among them
             ypos = np.arange(len(names))[::-1]
-            local_v = [val(q.at[n, "local RMSE, covered test rows"]) for n in names]
+            # The direct strategy has no local models: its two scores are one model's, so only the grey bar is
+            # drawn for it. Drawing both would put two identical bars on the row and colour the second one red for
+            # failing to beat itself.
+            local_v = [None if n == DIRECT else val(q.at[n, "local RMSE, covered test rows"]) for n in names]
             pooled_v = [val(q.at[n, "pooled RMSE, covered test rows"]) for n in names]
             colors = [GOOD if (lv is not None and pv is not None and lv < pv) else BAD
                       for lv, pv in zip(local_v, pooled_v)]
@@ -129,28 +159,33 @@ def draw_figures(summary):
             for yp, n in zip(ypos, names):
                 k, share, rows = (val(q.at[n, "clusters with a local model"]),
                                   val(q.at[n, "share of test rows scored locally"]), val(q.at[n, "covered test rows"]))
-                if k is not None and share is not None:
+                if n == DIRECT:
+                    ax.text(0.005, yp - 0.5, f"no clustering: one model on all {int(rows or 0)} test rows",
+                            transform=ax.get_yaxis_transform(), ha="left", va="center", fontsize=9, color="0.4",
+                            zorder=4)
+                elif k is not None and share is not None:
                     ax.text(0.005, yp - 0.5, f"{int(k)} local model{'s' if k != 1 else ''}, {share:.0%} of the test "
                             f"rows ({int(rows or 0)})", transform=ax.get_yaxis_transform(), ha="left", va="center",
                             fontsize=9, color="0.4", zorder=4)
             ax.set_yticks(ypos)
             ax.set_yticklabels(names, fontsize=11)
             ax.set_ylim(-0.8, len(names) - 0.35)
-            base = q.loc[POOLED, "test RMSE"]
-            ax.set_title(f"{space_name} space\npooled model ({q.loc[POOLED, 'pooled best algorithm']}) "
+            base = q.loc[DIRECT, "test RMSE"]
+            ax.set_title(f"{space_name} space\nno clustering ({q.loc[DIRECT, 'pooled best algorithm']}) "
                          f"on every test row: {base:.3f}", fontsize=12.5)
             ax.set_xlabel("Held-out test RMSE on the covered rows", fontsize=12)
             ax.grid(axis="x", color="0.93", zorder=0)
             finite = [v for v in local_v + pooled_v if v is not None]
             ax.set_xlim(0, 1.2 * max(finite) if finite else 1)
-        fig.legend(handles=[Patch(fc=GOOD, ec="0.25", label="local models, where they beat the pooled model on the same rows"),
+        fig.legend(handles=[Patch(fc=GOOD, ec="0.25", label="local models, where they beat the global model on the same rows"),
                             Patch(fc=BAD, ec="0.25", label="local models, where they do not"),
-                            Patch(fc=POOLED_BAR, ec="0.4", label="the pooled model on those same rows")],
+                            Patch(fc=POOLED_BAR, ec="0.4", label="the global model on those same rows "
+                                                                 "(the direct strategy's own score)")],
                    loc="lower center", ncol=3, frameon=False, fontsize=11, bbox_to_anchor=(0.5, 0.0))
-        fig.suptitle(f"{spec['label']}: each clustering strategy's local models against the pooled model, scored on "
-                     "the same held-out rows\n(the rows a local model covers; the pooled model's score on every test "
-                     "row is in each panel's title; posterior-weighted = the mixture's local models blended by "
-                     "membership)", fontsize=14, weight="bold")
+        fig.suptitle(f"{spec['label']}: every clustering strategy's local models against the global model, scored on "
+                     "the same held-out rows\n(the rows a local model covers; the direct strategy is the global "
+                     "model itself, so it carries one bar; posterior-weighted = the mixture's local models blended "
+                     "by membership)", fontsize=14, weight="bold")
         fig.tight_layout(rect=(0, 0.07, 1, 0.9))
         rel = f"{folder}/{spec['folder']} - strategies on the endpoint.png"
         fig.savefig(ROOT / rel, bbox_inches="tight")
@@ -173,7 +208,7 @@ def fit_local(job):
     of every cross-validation fold chosen from that fold's fitting rows alone, and the reported model's features
     chosen once from all train rows. `x_every` (the rows of the whole space, or None) is predicted by the best model
     too, for the posterior-weighted score."""
-    endpoint, s, strategy, c, x, y, groups, which, names, kinds, x_every = job
+    endpoint, s, strategy, c, x, y, groups, which, names, kinds, x_every, grids = job
     warnings.simplefilter("ignore")
     tr = which == "train"
     x_tr, y_tr, g_tr = x[tr], y[tr], groups[tr]
@@ -198,9 +233,9 @@ def fit_local(job):
         result.update({"n_features": int(len(cols)), "features": [names[j] for j in cols],
                        "stable_features": [names[j] for j in cols if how_often.get(names[j], 0) >= 0.8],
                        "size_error": {str(k): v for k, v in size_error.items()}})
-        for algorithm in GRIDS:
+        for algorithm in grids:
             scored = []
-            for p in grid(algorithm, len(cols), n_fit, GRIDS):
+            for p in grid(algorithm, len(cols), n_fit, grids):
                 cv = []
                 for (fit_idx, val_idx), picked in zip(folds, picked_by_fold):
                     try:
@@ -259,6 +294,10 @@ for endpoint, spec in ENDPOINTS.items():
         tables[endpoint][s] = {"y": y, "which": which, "keep": keep, "compound_id": data["compound_id"],
                                "group": data["group"], "n": int(keep.sum()), "position": position}
         for strategy in sinfo["strategies"][s]:
+            # The direct strategy is one group holding every compound, which is the pooled job appended below; it
+            # is not fitted a second time here.
+            if strategy == DIRECT:
+                continue
             labels = strategies[f"{s}::{strategy}"][position]
             # The design mixture's local models also predict every row of the space, for the weighted score.
             every = x[keep] if strategy == DESIGN_MIXTURE and f"{s}_gmm_posterior" in design else None
@@ -271,13 +310,29 @@ for endpoint, spec in ENDPOINTS.items():
                                   "n_train": int((rows & (which == "train")).sum()), "skipped": True})
                     continue
                 jobs.append((endpoint, s, strategy, int(c), x[rows], y[rows], data["group"][rows], which[rows],
-                             names, kinds, every))
-        # The pooled model of this space, once (every strategy of the space shares it).
-        jobs.append((endpoint, s, POOLED, 0, x[keep], y[keep], data["group"][keep], which[keep], names, kinds, None))
+                             names, kinds, every, spec["grids"]))
+        # The pooled model of this space, once: the direct strategy's own model, and the one every other strategy
+        # of the space is measured against.
+        jobs.append((endpoint, s, DIRECT, 0, x[keep], y[keep], data["group"][keep], which[keep], names, kinds, None,
+                     spec["grids"]))
 jobs.sort(key=lambda job: -len(job[5]))
-print(f"strategy_models: {len(jobs)} local fits ({len(where)} clusters below {MIN_TRAIN} train rows, scored by the "
-      f"pooled model) on {WORKERS} workers", flush=True)
-done = Parallel(n_jobs=WORKERS)(delayed(fit_local)(job) for job in jobs)
+# The spaces no longer carry the same number of strategies (a manifold space has the plain technique as well), so
+# they are counted rather than taken from the first space.
+n_strategies = sum(len(sinfo["strategies"][s]) for s in SETS)
+print(f"strategy_models: {len(jobs)} local fits over {n_strategies} strategies in {len(SETS)} spaces x "
+      f"{len(ENDPOINTS)} endpoints ({len(where)} clusters below {MIN_TRAIN} train rows, scored by the global "
+      f"model) on {WORKERS} workers", flush=True)
+# Results come back as they finish rather than in task order, and each one prints as it lands, so a run of several
+# hundred fits can be watched instead of going quiet until the last worker is done.
+done = []
+with Parallel(n_jobs=WORKERS, return_as="generator_unordered") as pool:
+    for r in pool(delayed(fit_local)(job) for job in jobs):
+        done.append(r)
+        cv = (r["algorithms"].get(r["best"], {}) or {}).get("cv_rmse") if r["best"] else None
+        print(f"  [{len(done):4d}/{len(jobs)}] {r['endpoint']:4s} | {r['set']:8s} | {r['strategy'][:34]:34s} | "
+              f"cluster {r['cluster']:3d} | {r['n_train']:5d} train | "
+              + (f"{r['best']}, out-of-fold RMSE {cv:.4f}" if r["best"] and cv is not None else "nothing fitted"),
+              flush=True)
 
 # ---- assemble: per strategy, every test row predicted by its cluster's local model, else by the pooled model -------
 pooled = {(r["endpoint"], r["set"]): r for r in done if r["cluster"] == 0}
@@ -317,6 +372,11 @@ for endpoint, spec in ENDPOINTS.items():
             return row
 
         for strategy in sinfo["strategies"][s]:
+            if strategy == DIRECT:
+                # No clustering: the pooled model is this strategy's model, on every row. Both of the row's scores
+                # are that one model's, which is what "no localization" means, and the figure draws it once.
+                summary_rows.append(score(strategy, pooled_pred.copy(), keep.copy(), 1))
+                continue
             labels = strategies[f"{s}::{strategy}"][position]
             pred = pooled_pred.copy()
             covered = np.zeros(len(y), dtype=bool)
@@ -350,17 +410,16 @@ for endpoint, spec in ENDPOINTS.items():
                 pred_w = pooled_pred.copy()
                 pred_w[on_w] = weighted[on_w] / mass[on_w]
                 summary_rows.append(score(WEIGHTED, pred_w, on_w, len(fitted)))
-        summary_rows.append(score(POOLED, pooled_pred.copy(), np.zeros(len(y), dtype=bool), 0))
 summary = pd.DataFrame(summary_rows)
 per_cluster = pd.DataFrame(cluster_rows)
 for endpoint, spec in ENDPOINTS.items():
     part = summary[summary.endpoint == spec["label"]]
     for s, space_name in SETS.items():
         q = part[part.space == space_name].set_index("strategy")
-        base = q.loc[POOLED, "test RMSE"]
-        print(f"[{spec['label']} | {space_name}] pooled test RMSE {base:.3f}; local: "
+        base = q.loc[DIRECT, "test RMSE"]
+        print(f"[{spec['label']} | {space_name}] no clustering, test RMSE {base:.3f}; clustered: "
               + "; ".join(f"{n} {q.at[n, 'test RMSE']:.3f}" for n in q.index
-                          if n != POOLED and q.at[n, "test RMSE"] is not None), flush=True)
+                          if n != DIRECT and q.at[n, "test RMSE"] is not None), flush=True)
 
 # ---- figure: one per endpoint, a panel per space, test RMSE of every strategy against the pooled model ------------
 figures = draw_figures(summary)
@@ -370,9 +429,13 @@ results = {"settings": {"seed": SEED, "min_train": MIN_TRAIN, "folds": N_FOLDS, 
                                      "count by choose_size with the selection repeated inside every fold; the "
                                      "features of each algorithm-selection fold chosen from that fold's fitting "
                                      "rows alone; the reported model's features chosen once on all train rows",
-                        "grids": GRIDS, "n_trees": N_TREES, "targets": {k: v["target"] for k, v in ENDPOINTS.items()},
+                        "grids": {k: v["grids"] for k, v in ENDPOINTS.items()}, "n_trees": N_TREES,
+                        "targets": {k: v["target"] for k, v in ENDPOINTS.items()},
                         "split": "the design's own split of each space, shared by every strategy in that space",
-                        "unassigned": "never in a local training set; scored by the pooled model",
+                        "direct": f"'{DIRECT}': no clustering, one model on the whole space. It is the global model "
+                                  "every other strategy of that space is measured against, and it is fitted once "
+                                  "and reported under its own name rather than as a separate baseline",
+                        "unassigned": "never in a local training set; scored by the global model",
                         "posterior_weighted": f"'{WEIGHTED}': each row predicted by the local models of the design "
                                               "mixture's clusters, weighted by its posterior membership and "
                                               "renormalized over the clusters that have a model; a row whose covered "

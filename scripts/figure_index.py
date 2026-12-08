@@ -31,8 +31,8 @@ WHAT = {
                    "and the robustness; and the four geometries with the endpoint coupling, the algorithm "
                    "progression and the interpolation-extrapolation gap.",
 }
-ENDPOINT_WHAT = ("The approved four-algorithm grid (MLR, PLSR, SVR, RF) against train, validation and test; the six "
-                 "algorithms (GBM and the explicit equation beside them) and their consensus compared across the "
+ENDPOINT_WHAT = ("The algorithm grid - every algorithm the endpoint fits, one to a column - against train, "
+                 "validation and test; the algorithms and their consensus compared across the "
                  "cluster sets; SHAP by cluster; each cluster set from cluster to prediction; the held-out test "
                  "metric next to the positive and negative controls; the learning curves; and the training "
                  "diagnostics. The cluster design itself is in Chemometrics/01 and is not redrawn here.")

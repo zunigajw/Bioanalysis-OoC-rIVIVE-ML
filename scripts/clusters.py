@@ -46,8 +46,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from chemometrics import (BLOCK_OF, BLOCK_SCALING, CLUSTERING, CLUSTERING_BLOCKS, CONTROL_PROPERTIES, EXCLUDED,
-                          IONIZATION, MODIFIER, PROPERTIES, PROPERTY, SETS, VIF_CLEAN, excluded_reason, kind, label)
+from chemometrics import (BLOCK_OF, BLOCK_SCALING, CLUSTERING, CLUSTERING_BLOCKS, CONTROL_PROPERTIES,
+                          IONIZATION, MODIFIER, PROPERTIES, PROPERTY, SETS, VIF_CLEAN, kind, label,
+                          modifier_family)
 from joblib import Parallel, delayed
 from safetensors import safe_open
 from safetensors.numpy import load_file, save_file
@@ -210,7 +211,9 @@ raw = pd.DataFrame(d, index=ids, columns=names)
 
 # Order decides which of a correlated pair survives, so every physicochemical property is offered before any
 # structural modifier: a property can no longer be absorbed by whichever topological index happens to come first in
-# RDKit's own descriptor order. Functional group counts are not offered at all.
+# RDKit's own descriptor order. Since 20261207 every descriptor is offered - the functional group counts, the
+# collinear shape family and the 3D ensemble components used to be dropped by rule and are now modifiers, so the
+# filter below sees about 430 candidates rather than 312 and prunes the collinear ones on the evidence.
 PROPERTY_COLUMN = {p: logged.get(PROPERTIES[p], PROPERTIES[p]) for p in PROPERTIES}   # property -> its column
 PROPERTY_SET = set(PROPERTY_COLUMN.values())
 PROPERTY_OF = {column: p for p, column in PROPERTY_COLUMN.items()}   # the column back to its RDKit name
@@ -224,16 +227,18 @@ CONTROL_COLUMN = {p: logged.get(label(p), label(p)) for p in CONTROL_PROPERTIES
 CONTROL_SET = set(CONTROL_COLUMN.values())
 offered = ([(j, n) for j, n in enumerate(names) if n in PROPERTY_SET]
            + [(j, n) for j, n in enumerate(names) if n not in PROPERTY_SET and DESCRIPTOR_KIND[n] == MODIFIER])
-feature_status = {n: f"not offered: {EXCLUDED} ({excluded_reason(RDKIT_NAME.get(n, n)) or 'by rule'})"
-                  for n in names if DESCRIPTOR_KIND[n] == EXCLUDED}
+feature_status = {}   # nothing is excluded since 20261207: every descriptor is a property or a modifier
 kept = []
-std_all = raw.to_numpy().std(axis=0)
+# Hoisted out of the loop. raw.to_numpy() built the whole 10,691 x 430 matrix twice for every candidate, which was
+# tolerable at 312 candidates and is not now that every descriptor is offered.
+raw_np = raw.to_numpy()
+std_all = raw_np.std(axis=0)
 for j, name in offered:
     if std_all[j] == 0:
         feature_status[name] = "dropped: constant"
         continue
     if kept and name not in CONTROL_SET:
-        r = np.corrcoef(np.column_stack([raw.to_numpy()[:, kept], raw.to_numpy()[:, j]]), rowvar=False)[-1, :-1]
+        r = np.corrcoef(np.column_stack([raw_np[:, kept], raw_np[:, j]]), rowvar=False)[-1, :-1]
         worst = int(np.nanargmax(np.abs(r)))
         if abs(r[worst]) > CORRELATION_LIMIT:
             feature_status[name] = f"dropped: |r| = {abs(r[worst]):.3f} with {names[kept[worst]]}"
@@ -343,28 +348,67 @@ for i, a in enumerate(block):
     for b_ in block[:i]:
         if across.at[a, b_] > PROPERTY_REDUNDANT and block_name[a] != block_name[b_]:
             property_status[a] += f"; |r| = {across.at[a, b_]:.2f} with {b_} across groups"
+def pretreat(frame, group_of, status=None):
+    """The pre-treatment both matrices get: Yeo-Johnson where the skew is real, then median/IQR scaling, clipped,
+    then block scaling.
+
+    Skew first, then scale. A column with one long tail (molar refractivity, polar surface area, anionic charge in
+    the mobile phase) contributes its tail rather than its spread to any distance, and the embeddings, the kernels
+    and every component-based model are built from distances; Yeo-Johnson pulls the tail in without losing the
+    ordering, and only where the skew is real, so a symmetric column is untouched and the figures can still be read
+    in its own units. Median and interquartile range rather than mean and standard deviation, for the same reason.
+    Block scaling last: a group's columns are divided by the square root of the size of the group, so a family of
+    194 conformer components carries no more total weight than the two hydrogen-bond counts.
+
+    One function, both matrices. This was written out for the property matrix alone, which left the modifier matrix
+    and every model feature untreated: the models were reading `anionic charge in the mobile phase` at a skew of
+    18.9 with one compound 22.7 standard deviations out, while the clustering read the same column at 1.9.
+
+    Returns the treated matrix and what the treatment did to each column, which the metadata reports: the columns
+    Yeo-Johnson was applied to, and every column's skew before and after. The caller cannot recompute the second
+    of those, because the skew is measured before the scaling and the clipping.
+    """
+    skew_before = frame.skew()
+    skewed = [n for n in frame.columns if abs(skew_before[n]) > SKEW_LIMIT]
+    shaped = frame.copy()
+    if skewed:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            shaped[skewed] = PowerTransformer(method="yeo-johnson", standardize=False).fit_transform(frame[skewed])
+        if status is not None:
+            for n in skewed:
+                status[n] = status.get(n, "") + (f"; Yeo-Johnson (skew {skew_before[n]:+.2f} -> "
+                                                 f"{shaped[n].skew():+.2f})")
+    out = pd.DataFrame(RobustScaler().fit_transform(shaped), index=shaped.index,
+                       columns=shaped.columns).clip(-CLIP_ROBUST, CLIP_ROBUST)
+    if BLOCK_SCALING:
+        groups = [group_of[n] for n in frame.columns]
+        size = {g: groups.count(g) for g in set(groups)}
+        out = out / np.sqrt([size[g] for g in groups])
+    return out, {"skewed": skewed,
+                 "skew_before": {n: float(f"{skew_before[n]:.4g}") for n in frame.columns},
+                 "skew_after": {n: float(f"{shaped[n].skew():.4g}") for n in frame.columns}}
+
+
 property_raw = raw[block]
-# Skew first, then scale. A property with one long tail (molar refractivity, polar surface area) contributes its
-# tail rather than its spread to any distance, and the embeddings are built from distances; Yeo-Johnson pulls the
-# tail in without losing the ordering, and it is applied only where the skew is real, so a symmetric property is
-# untouched and the figures can still be read in its own units.
-skew_before = property_raw.skew()
-skewed = [n for n in block if abs(skew_before[n]) > SKEW_LIMIT]
-property_shaped = property_raw.copy()
-if skewed:
-    property_shaped[skewed] = PowerTransformer(method="yeo-johnson", standardize=False).fit_transform(
-        property_raw[skewed])
-    for n in skewed:
-        property_status[n] += (f"; Yeo-Johnson (skew {skew_before[n]:+.2f} -> "
-                               f"{property_shaped[n].skew():+.2f})")
-# Median and interquartile range, not mean and standard deviation: see SKEW_LIMIT above.
-z = pd.DataFrame(RobustScaler().fit_transform(property_shaped), index=property_shaped.index,
-                 columns=property_shaped.columns).clip(-CLIP_ROBUST, CLIP_ROBUST)
-# Block scaling: each mechanistic group contributes the same total variance whatever its number of surviving
-# columns, so a two- or three-descriptor group never outweighs log P or TPSA on its own.
+z, property_skew = pretreat(property_raw, block_name, property_status)
 block_size = {b: sum(1 for n in block if block_name[n] == b) for b in set(block_name.values())}
-if BLOCK_SCALING:
-    z = z / np.sqrt([block_size[block_name[n]] for n in block])
+
+# ---- the modifier matrix: the second of Nie's two matrices -----------------------------------------------------------
+# Nie (Front. Chem. 2022) reduced two matrices separately rather than one combined matrix - one without his molecular
+# interaction-based features and one with them - and fitted a model on each. The reason generalizes: a few hundred
+# descriptors cannot be reduced in one piece without the largest family deciding what the components mean. The split
+# here is property against modifier. The property matrix above carries the mechanisms; this one carries everything
+# that modifies them, each family a block of its own so that none outweighs another. Reducing them separately is what
+# keeps a property axis a property axis: 123 MACCS keys cannot rotate it, because they are not in that matrix.
+modifier_columns = [f for f, k in zip(features, feature_kinds)
+                    if k == MODIFIER and feature_x[f].std(ddof=0) > 0]
+modifier_group = {f: modifier_family(RDKIT_NAME.get(f, f)) for f in modifier_columns}
+z_modifier, _ = pretreat(feature_x[modifier_columns], modifier_group)
+modifier_block_size = {g: sum(1 for f in modifier_columns if modifier_group[f] == g)
+                       for g in sorted(set(modifier_group.values()))}
+print(f"modifier matrix: {len(modifier_columns)} columns in {len(modifier_block_size)} families "
+      f"{modifier_block_size}", flush=True)
 
 
 def ward_tree(e):
@@ -449,6 +493,28 @@ communality = dict(zip(block, ((pca.components_.T ** 2) * pca.explained_variance
                        / z_np.var(axis=0, ddof=1)))
 low_communality = [b for b in block if communality[b] < COMMUNALITY_TARGET]
 
+# The second matrix, reduced on its own (Nie, Front. Chem. 2022). Its components are the modifier axes of the
+# design: they carry directions the properties do not, and because they come out of a separate reduction they
+# cannot rotate a property axis - 123 MACCS keys are not in the matrix that produced PC1. The design is still led
+# by the mechanisms, because the two blocks enter at equal total weight however many components each one needed,
+# and the modifiers correct the mechanisms rather than replacing them. That is what a modifier is.
+z_modifier_np = z_modifier.to_numpy(np.float64)
+with threadpool_limits(limits=1):
+    modifier_scree = PCA(random_state=SEED).fit(z_modifier).explained_variance_ratio_
+    MODIFIER_COMPONENTS = max(1, int(np.searchsorted(np.cumsum(modifier_scree), PCA_VARIANCE) + 1))
+    modifier_pca = PCA(n_components=MODIFIER_COMPONENTS, random_state=SEED).fit(z_modifier)
+modifier_variance_kept = float(modifier_scree[:MODIFIER_COMPONENTS].sum())
+print(f"modifier PCA: {MODIFIER_COMPONENTS} components carry {modifier_variance_kept:.1%} of the variance of "
+      f"{len(modifier_columns)} modifier columns (the property matrix needed {PCA_COMPONENTS} for "
+      f"{pca_variance_kept:.1%} of {len(block)})")
+
+
+def design_space(property_scores, modifier_scores):
+    """The two reduced matrices side by side, each divided by the square root of the number of components it
+    contributes, so the property block and the modifier block carry the same total weight whatever their sizes."""
+    return np.column_stack([property_scores / np.sqrt(property_scores.shape[1]),
+                            modifier_scores / np.sqrt(modifier_scores.shape[1])])
+
 # Manifold tuning, unsupervised: every t-SNE perplexity (property and Tanimoto spaces) and UMAP neighbourhood of
 # MANIFOLD_GRID is fitted on the whole list (in parallel, one thread each), scored on TUNE_SAMPLE compounds by local
 # trustworthiness and by the Spearman correlation between pairwise distances in the reference (the block-scaled
@@ -500,7 +566,8 @@ tuning["selected"] = [(SETS[m] == row.space and chosen[m] == row.value) for row 
                       for m in MANIFOLD_SETS if SETS[m] == row.space]
 TSNE_PERPLEXITY, UMAP_NEIGHBORS, TANIMOTO_PERPLEXITY = chosen["tsne"], chosen["umap"], chosen["tanimoto"]
 with threadpool_limits(limits=1):
-    space = {"pca": pca.transform(z), **{m: fits[candidates.index((m, chosen[m]))] for m in MANIFOLD_SETS}}
+    space = {"pca": design_space(pca.transform(z), modifier_pca.transform(z_modifier)),
+             **{m: fits[candidates.index((m, chosen[m]))] for m in MANIFOLD_SETS}}
     trees = {s: ward_tree(e) for s, e in space.items()}
     kmeans = {s: {k: combined(e, k, trees[s]) for k in ks} for s, e in space.items()}
     # 6 significant digits: multithreaded sums run in a varying order, which changes only the last digits
@@ -527,19 +594,21 @@ peak = {s: int(max([n for n in SELECT_K if large_enough(grouped(kmeans[s][n].lab
                    key=lambda n: silhouette[s][ks.index(n)])) for s in SETS}
 
 
-def bootstrap(b, z_np, spaces, full_labels, groups, ks_select, seed, share, n_pca):
-    """One skeleton-grouped subsample: PCA refitted on the subsample and clustered; the embeddings re-clustered on
-    the full embedding's coordinates of the subsample (re-embedding 50 times is hours of t-SNE). Each k's partition
-    is compared with the full-list partition on the same compounds: adjusted Rand index and per-cluster Jaccard
-    after Hungarian matching of the clusters."""
+def bootstrap(b, z_np, zm_np, spaces, full_labels, groups, ks_select, seed, share, n_pca, n_mod):
+    """One skeleton-grouped subsample: both matrices refitted on the subsample and clustered; the embeddings
+    re-clustered on the full embedding's coordinates of the subsample (re-embedding 50 times is hours of t-SNE).
+    Each k's partition is compared with the full-list partition on the same compounds: adjusted Rand index and
+    per-cluster Jaccard after Hungarian matching of the clusters. Both reductions are refitted, not just the
+    property one, or the stability of the design would be measured against a modifier block that never moved."""
     rng = np.random.default_rng(seed + b)
     unique = np.unique(groups)
     sub = np.flatnonzero(np.isin(groups, rng.choice(unique, size=int(round(share * len(unique))), replace=False)))
     rows = []
     with threadpool_limits(limits=1):
         for s, e in spaces.items():
-            coords = (PCA(n_components=n_pca, random_state=seed).fit_transform(z_np[sub]) if s == "pca"
-                      else e[sub])
+            coords = (design_space(PCA(n_components=n_pca, random_state=seed).fit_transform(z_np[sub]),
+                                   PCA(n_components=n_mod, random_state=seed).fit_transform(zm_np[sub]))
+                      if s == "pca" else e[sub])
             tree = fastcluster.linkage_vector(np.ascontiguousarray(coords, dtype=np.float64), method="ward")
             for k in ks_select:
                 ward = fcluster(tree, k, criterion="maxclust")
@@ -568,8 +637,8 @@ def bootstrap(b, z_np, spaces, full_labels, groups, ks_select, seed, share, n_pc
 
 full_labels = {s: {k: kmeans[s][k].labels_ for k in SELECT_K} for s in SETS}
 draws = Parallel(n_jobs=WORKERS, backend="loky")(
-    delayed(bootstrap)(b, z_np, space, full_labels, group.to_numpy(), list(SELECT_K), SEED, BOOTSTRAP_SHARE,
-                       PCA_COMPONENTS)
+    delayed(bootstrap)(b, z_np, z_modifier_np, space, full_labels, group.to_numpy(), list(SELECT_K), SEED,
+                       BOOTSTRAP_SHARE, PCA_COMPONENTS, MODIFIER_COMPONENTS)
     for b in range(BOOTSTRAPS))
 stability = pd.DataFrame([row for rows in draws for row in rows])
 stability_k = (stability.groupby(["set", "k"])
@@ -755,9 +824,9 @@ meta = {"properties": block, "property_labels": {b: b for b in block},
                       "scores": [{k: (float(f"{v:.4g}") if isinstance(v, float) else v) for k, v in row.items()}
                                  for row in stability_k.to_dict("records")]},
         "scaling": {"centre": "median", "scale": "interquartile range (RobustScaler)",
-                    "clip_robust": CLIP_ROBUST, "skew_limit": SKEW_LIMIT, "skew_transformed": skewed,
-                    "skew_before": {n: float(f"{skew_before[n]:.4g}") for n in block},
-                    "skew_after": {n: float(f"{property_shaped[n].skew():.4g}") for n in block}},
+                    "clip_robust": CLIP_ROBUST, "skew_limit": SKEW_LIMIT,
+                    "skew_transformed": property_skew["skewed"], "skew_before": property_skew["skew_before"],
+                    "skew_after": property_skew["skew_after"]},
         "pca_components": PCA_COMPONENTS, "pca_variance_target": PCA_VARIANCE,
         "pca_variance_kept": float(f"{pca_variance_kept:.4g}"),
         "pca_variance_first_three": float(f"{scree[:3].sum():.4g}"),
@@ -775,7 +844,11 @@ tensors = {"x": feature_x.to_numpy(np.float32), "x_median": median.astype(np.flo
            # every figure script already reads (map3d unpacks exactly three). {set}_space is the space the
            # clustering actually ran in, which for PCA is now every component carrying PCA_VARIANCE of the
            # variance, not the first three; anything that wants the space rather than the picture reads that.
-           **{f"{s}_coordinates": space[s][:, :PCA_FIGURE_AXES].astype(np.float32) for s in SETS},
+           # The figures draw the first three axes of each space. For the PCA set those are the property
+           # components in their own units rather than the design space's rescaled copy, so a loading still reads
+           # as a loading on the axis the figure shows.
+           **{f"{s}_coordinates": (pca.transform(z) if s == "pca" else space[s])[:, :PCA_FIGURE_AXES]
+              .astype(np.float32) for s in SETS},
            **{f"{s}_space": space[s].astype(np.float32) for s in SETS},
            **{f"{s}_cluster": cluster[s].to_numpy(np.int64) for s in SETS},
            # Beside the design: the Gaussian-mixture label and how sure it is, and the HDBSCAN label where 0 is
@@ -847,7 +920,8 @@ settings = pd.DataFrame(
       f"at every k of {min(SELECT_K)}-{max(SELECT_K)} compared with the full-list partition by adjusted Rand index "
       f"and per-cluster Jaccard (sheet Stability); k is the most stable number whose every cluster holds the "
       f"minimum share; targets ARI > {ARI_TARGET}, minimum Jaccard > {JACCARD_TARGET}"],
-     ["Scaled", f"Yeo-Johnson where |skew| > {SKEW_LIMIT} ({len(skewed)} of {len(block)} properties), then median 0 "
+     ["Scaled", f"Yeo-Johnson where |skew| > {SKEW_LIMIT} ({len(property_skew['skewed'])} of {len(block)} "
+                f"properties), then median 0 "
                 f"and interquartile range 1 (RobustScaler); values beyond {CLIP_ROBUST} set to {CLIP_ROBUST}"],
      ["PCA space", f"{PCA_COMPONENTS} components, carrying {pca_variance_kept:.1%} of the variance (target "
                    f"{PCA_VARIANCE:.0%}; the first three alone carry {scree[:3].sum():.1%}); the clustering uses "

@@ -1,15 +1,29 @@
-"""Five clustering strategies per space, side by side on the same compounds: the figure of cluster_designs.py.
+"""Every clustering strategy of a space, side by side on the same compounds: the figure of cluster_designs.py.
 
 The strategies are the ones that suit each space, computed once by cluster_designs.py and read here, so the figure
 and the endpoint comparison (strategy_models.py) show the same partitions. The panels run in one logical order in
-every space - the two pure methods first, then their two permutations, then where the pure methods agree - so the
-eye can read across a row and see what each combination changed:
+every space - the plain methods first, then their permutations, then where the plain methods agree - so the eye can
+read across a row and see what each combination changed:
 
   PCA           Ward | k-means | Ward then k-means (the design) | k-means (50 centres) then Ward | consensus
-  t-SNE, UMAP   HDBSCAN | Gaussian mixture | Leiden then HDBSCAN | HDBSCAN then Gaussian mixture | consensus
+  t-SNE, UMAP   k-means | HDBSCAN | Gaussian mixture | Leiden then HDBSCAN | HDBSCAN then mixture | consensus
+
+The first panel of every space is the plain technique applied in the ordinary way: Ward in PCA, k-means on the
+embedding in a manifold space. Everything after it is a variant, and the plain panel is what says whether the
+variants changed anything worth having.
+
+Each panel reports the number of clusters its own technique chose, not one number for the space: a technique that
+takes a k picks it by silhouette over cluster_designs.SELECT_K, the design keeps the k clusters.py chose for it, and
+the density and graph methods take no k at all. So the panels of one figure can show four, six and eighteen
+clusters, and that is the finding rather than a fault.
+
+The direct strategy is not drawn. It is a real strategy and strategy_models.py scores it - no clustering, one model
+on the whole space, the global model the others must beat (Park 2020) - but it partitions nothing, so as a panel it
+is one flat colour carrying no information. Its result belongs on the endpoint figure, where it is the bar.
 
 Colors are matched to the design's clusters by Hungarian assignment, so the same color means the same compounds
 in every panel. Grey is "no cluster": HDBSCAN noise, or a compound the two methods of the consensus disagree about.
+The panel count follows the strategies cluster_designs.py wrote, so adding one there adds a column here.
 Deterministic: nothing is fitted here.
 
 Input : output/clusters.safetensors (the three axes drawn, the design), output/cluster_designs.safetensors
@@ -41,6 +55,9 @@ from safetensors.numpy import load_file   # noqa: E402
 warnings.filterwarnings("ignore")
 POINT = 5           # marker area (pt^2)
 UNASSIGNED = "0.78"
+# Not drawn: it partitions nothing, so its panel was one flat colour over every compound. See the docstring.
+DIRECT = "Direct (no clustering)"
+COUNT_WORD = {2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven", 8: "Eight"}
 db = Path(sys.argv[1])
 OUT = db.parent
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,8 +83,8 @@ for s, space_name in SETS.items():
     e = design[f"{s}_coordinates"].astype(np.float64)
     k = int(info["n_clusters"][s])
     axes_names = [a.split("  |")[0] for a in axis_labels(s, info["pca_explained"])]
-    names = sinfo["strategies"][s]
-    fig, axes = plt.subplots(2, 5, figsize=(23, 9.6))
+    names = [n for n in sinfo["strategies"][s] if n != DIRECT]
+    fig, axes = plt.subplots(2, len(names), figsize=(4.6 * len(names), 9.6))
     for col, name in enumerate(names):
         lab = strategies[f"{s}::{name}"].astype(int)
         score = scores[(space_name, name)]
@@ -86,17 +103,21 @@ for s, space_name in SETS.items():
             ax.tick_params(labelsize=12)
             ax.grid(color="0.93", lw=0.8, zorder=0)
             if row == 0:
-                # Title on its own lines, metrics on their own: the five titles of a row used to run into each
-                # other because the metric line was the widest text on the figure.
-                detail = (f"{score['clusters']} clusters"
+                # Title on its own lines, metrics on their own: the titles of a row used to run into each other
+                # because the metric line was the widest text on the figure. Each panel names how its own number of
+                # clusters was arrived at, because the techniques of one figure no longer share it.
+                how = score.get("k chosen by", "")
+                chose = (" (k by silhouette)" if how.startswith("silhouette") else
+                         " (the design's k)" if how.startswith("clusters.py") else "")
+                detail = (f"{score['clusters']} clusters{chose}"
                           + (f", {score['unassigned compounds']:,} unassigned" if score["unassigned compounds"]
                              else ""))
                 sil = "n/a" if score["silhouette"] is None else f"{score['silhouette']:.2f}"
-                # The silhouette is computed in the embedding the strategy ran in (the space's coordinates), not in
-                # the descriptor space; the design's descriptor-space validity is in clusters.xlsx.
+                # The silhouette is computed in the embedding the strategy ran in (the space's coordinates), not
+                # in the descriptor space; the design's descriptor-space validity is in clusters.xlsx.
                 ax.set_title(f"{space_name} + {name}\n{detail}\nsilhouette in the embedding {sil}\nARI with the "
                              f"design {score['ARI with the design']:.2f}", fontsize=12)
-    shown = max(k, max(int(strategies[f"{s}::{n}"].max()) for n in names))
+    shown = max([k] + [int(strategies[f"{s}::{n}"].max()) for n in names])
     handles = [Line2D([], [], marker="o", ls="", color=PALETTE[c % len(PALETTE)], markersize=9,
                       label=f"cluster {c + 1}") for c in range(min(shown, len(PALETTE)))]
     handles.append(Line2D([], [], marker="o", ls="", color=UNASSIGNED, markersize=9,
@@ -106,8 +127,11 @@ for s, space_name in SETS.items():
     legend_rows = (len(handles) + 9) // 10
     fig.legend(handles=handles, loc="lower center", ncol=min(len(handles), 10), frameon=False, fontsize=12,
                bbox_to_anchor=(0.5, 0.0))
-    fig.suptitle(f"Five clustering strategies in {space_name} space, design k = {k}: the same {len(e):,} "
-                 "compounds, colors matched to the design's clusters", fontsize=16, weight="bold")
+    # The design's k is named, not imposed: every technique that takes a k chose its own, and the panels say which.
+    fig.suptitle(f"{COUNT_WORD.get(len(names), len(names))} clustering strategies in {space_name} space on the same "
+                 f"{len(e):,} compounds, each technique with the number of clusters it chose\n(the design's k is "
+                 f"{k}; colors matched to the design's clusters, so one color is one set of compounds across the "
+                 "panels)", fontsize=16, weight="bold")
     fig.tight_layout(rect=(0, 0.035 * legend_rows + 0.03, 1, 0.95))
     rel = f"{FOLDER}/{space_name} - clustering strategies.png"
     fig.savefig(ROOT / rel, bbox_inches="tight")
