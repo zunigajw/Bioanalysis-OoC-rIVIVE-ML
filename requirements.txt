@@ -3,7 +3,7 @@ numpy==2.2.6
 pandas==2.2.3
 requests==2.32.3
 openpyxl==3.1.5
-safetensors==0.6.2
+safetensors==0.8.0
 packaging==25.0   # needed by safetensors.torch, not installed with safetensors
 # PyTorch without GPU libraries (CPU wheel): loads the train / eval files, TensorDataset + Subset for the folds.
 --extra-index-url https://download.pytorch.org/whl/cpu
@@ -23,6 +23,19 @@ umap-learn==0.5.9.post2
 fastcluster==1.3.0
 openTSNE==1.0.4
 networkx==3.7
+# joblib runs the parallel pools (strategy_models.py, qsrr_model.py, fu_model.py and the figure stages) and
+# threadpoolctl holds each worker to one BLAS thread so the pool does not oversubscribe the machine. Both arrive
+# with scikit-learn, but several scripts import them directly, and a direct import belongs in this file rather
+# than resting on another package's dependency list.
+joblib==1.6.0
+threadpoolctl==3.8.0
+# ChemBERTa: the frozen SMILES transformer of chemberta.py and mcmrt.py (seyonec/ChemBERTa-zinc-base-v1). The
+# weights are fetched from Hugging Face on the first run and cached; CHEMBERTA_OFFLINE=1 reads only that cache.
+# transformers 5 needs safetensors 0.8, which is why the pin above moved; tokenizers and huggingface_hub are
+# pinned with it so the three move together.
+transformers==5.26.0
+tokenizers==0.23.3
+huggingface_hub==2.6.0
 shap==0.48.0
 matplotlib==3.10.3
 typst==0.13.7
