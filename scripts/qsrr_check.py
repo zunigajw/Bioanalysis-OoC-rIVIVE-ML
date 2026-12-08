@@ -177,11 +177,27 @@ check("No peak before 1 min used (the compound keeps its later peaks)", no_early
       "peaks before 1 min put back")
 
 SPE_OUT = "SPE Screening Mix injection (own injection on this method)"
-ALLOWED = {SPE_OUT, "peak before 1 min", "no structure in the compound list"}
+# Every reason chromatography.py is designed to write, and nothing else. A peak left out for a reason outside
+# this set is an exclusion nobody asked for, which is what this check exists to catch, so the set is deliberately
+# closed rather than permissive. It is kept in step with chromatography.py by hand: that script runs its pipeline
+# at import, so its constants cannot be imported here.
+#
+# Three of these were missing and the check had been failing on 208 peaks that the pipeline removes on purpose:
+# the off-ramp segments (GRADIENT_ONLY, chromatography.py), the duplicate-injection-group rule, and the compounds
+# rejected on review (REJECTED_REASON). The data was right and the list had simply not grown with the pipeline.
+ALLOWED = {SPE_OUT, "peak before 1 min", "no structure in the compound list",
+           "compound rejected on review"}                            # chromatography.REJECTED_REASON
+# Two reasons end in a value, so they are matched on their stem: the elution segment the apex left the column in
+# ("initial hold", "final hold", "return and re-equilibration"), and the group a duplicate injection lost to.
+ALLOWED_STEM = ("left the column ", "another group of this compound's injections")
+
+
+def permitted(reason):
+    return reason in ALLOWED or str(reason).startswith(ALLOWED_STEM)
 
 
 def only_allowed(p):
-    other = p[p.left_out.notna() & ~p.left_out.isin(ALLOWED)]
+    other = p[p.left_out.notna() & ~p.left_out.map(permitted)]
     should = p[p.left_out.isna() & (p.rt_min < 1.0)]
     spe = p.flag.fillna("").str.contains("SPE Screening Mix")
     own = set(zip(p.compound_id[~spe & p.compound_id.notna()], p.method_id[~spe & p.compound_id.notna()]))
@@ -195,8 +211,10 @@ def only_allowed(p):
 
 extra_out = peaks.copy()
 extra_out.loc[extra_out.left_out.isna().idxmax(), "left_out"] = "not detected: peak at the injection front"
-check("Only peaks before 1 min, SPE Screening Mix peaks of compounds with their own injection on the method, and "
-      "analytes without a structure are left out", only_allowed, (peaks,), (extra_out,),
+check("A peak is left out only for a reason the pipeline is designed to write: before 1 min, an apex that left "
+      "the column off the gradient ramp, an SPE Screening Mix peak of a compound with its own injection on the "
+      "method, a duplicate injection group that lost to a fuller one, a compound rejected on review, or an "
+      "analyte with no structure", only_allowed, (peaks,), (extra_out,),
       "one used peak marked as not detected")
 
 # ---- split and folds (every cluster set) -----------------------------------------------------------------------------------
