@@ -69,6 +69,7 @@ from threadpoolctl import threadpool_limits   # noqa: E402
 warnings.filterwarnings("ignore")
 MIN_TRAIN = 40            # a cluster with fewer train rows is scored by the pooled model and reported as such
 N_FOLDS = 5
+ROW_HEIGHT = 0.63         # inches of panel per strategy in the comparison figure (see draw_figures)
 MIN_POSTERIOR = 0.5       # the covered membership a row needs before the posterior-weighted prediction replaces the pooled one
 # The direct strategy of every space (cluster_designs.direct) is one group holding every compound, so its one local
 # model is the pooled model of that space: the same rows, the same features, the same fit. It is fitted once, under
@@ -131,9 +132,11 @@ def draw_figures(summary):
         part = summary[summary.endpoint == spec["label"]]
         # The panels are as tall as the space with the most strategies needs. The spaces no longer carry the same
         # number of them (a manifold space has the plain technique as well, and the mixture carries its weighted
-        # score), so a fixed height squeezed the rows of whichever panel had most.
+        # score), so a fixed height squeezed the rows of whichever panel had most. ROW_HEIGHT is the room one
+        # strategy's pair of bars had when the height was fixed at 6.8 inches for seven of them, so a panel keeps
+        # the density it had and only grows by what the extra strategies need.
         tallest = max([int((part.space == name).sum()) for name in SETS.values()] + [6])
-        fig, axes = plt.subplots(1, len(SETS), figsize=(6.3 * len(SETS), max(6.8, 1.05 * tallest + 2.0)))
+        fig, axes = plt.subplots(1, len(SETS), figsize=(6.3 * len(SETS), max(6.8, ROW_HEIGHT * tallest + 2.4)))
         for ax, (s, space_name) in zip(axes, SETS.items()):
             q = part[part.space == space_name].set_index("strategy")
             names = list(q.index)   # the space's strategies, the weighted score among them
